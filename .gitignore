@@ -13,10 +13,15 @@ server/node_modules/
 server/data/
 server/.env
 .DS_Store
+# Agent sessions and instructions
 .cursor/
 .agents/
+.superpowers/
+.claude/
 AGENTS.md
+CLAUDE.md
 graphify-out/
+docs/superpowers/
 nightshift-swift
 swift-tests
 NightshiftSwift.app/

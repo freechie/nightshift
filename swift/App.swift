@@ -8,6 +8,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
   private var panel: MenuPanel?
   private var rampTimer: Timer?
+  private var barTitleTimer: Timer?
+  private var barTitleText = ""
+  private var barTitleVisible = false
   // True while Color temp is mid-drag (stageWarmth). Blocks hotkey holds.
   private var warmthDragging = false
   private let settings = SettingsController()
@@ -20,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     statusItem.autosaveName = "nightshift-swift"
-    statusItem.button?.toolTip = "Nightshift Swift"
+    statusItem.button?.toolTip = "Nightshift"
     readHourCycle()
     startCommandListener()
     NotificationCenter.default.addObserver(
@@ -62,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     menu.addItem(settingsItem)
     menu.addItem(
       NSMenuItem(
-        title: "Quit Nightshift Swift",
+        title: "Quit Nightshift",
         action: #selector(NSApplication.terminate(_:)),
         keyEquivalent: "q"
       )
@@ -82,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    barTitleTimer?.invalidate()
     commands.stop()
     WarmthHotKeys.shared.stop()
   }
@@ -205,11 +209,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if let image = menuBarImage(for: barTint()) {
       button.image = image
     }
-    if title.isEmpty {
-      button.title = button.image == nil ? "NS" : ""
-      button.imagePosition = button.image == nil ? .imageLeading : .imageOnly
+    let previous = barTitleText
+    let reveal = menuBarTitleReveal(current: title, previous: previous, visible: barTitleVisible)
+    barTitleText = reveal.text
+    if reveal.visible {
+      let changed = reveal.text != previous || !barTitleVisible
+      barTitleVisible = true
+      paintBarTitle(reveal.text, on: button)
+      if changed {
+        armBarTitleTimer()
+      }
       return
     }
+    barTitleVisible = false
+    barTitleTimer?.invalidate()
+    barTitleTimer = nil
+    clearBarTitle(on: button)
+  }
+
+  private func paintBarTitle(_ title: String, on button: NSStatusBarButton) {
     let size = NSFont.systemFontSize(for: NSControl.ControlSize.regular)
     button.attributedTitle = NSAttributedString(
       string: title,
@@ -218,6 +236,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
       ]
     )
     button.imagePosition = .imageLeading
+  }
+
+  private func clearBarTitle(on button: NSStatusBarButton) {
+    button.title = button.image == nil ? "NS" : ""
+    button.imagePosition = button.image == nil ? .imageLeading : .imageOnly
+  }
+
+  private func armBarTitleTimer() {
+    barTitleTimer?.invalidate()
+    let timer = Timer(
+      timeInterval: menuBarTitleSeconds,
+      target: self,
+      selector: #selector(hideBarTitle),
+      userInfo: nil,
+      repeats: false
+    )
+    RunLoop.main.add(timer, forMode: .common)
+    barTitleTimer = timer
+  }
+
+  @objc private func hideBarTitle() {
+    barTitleTimer = nil
+    barTitleVisible = false
+    guard let button = statusItem.button else { return }
+    clearBarTitle(on: button)
   }
 
   @objc private func systemColorsChanged(_ notification: Notification) {

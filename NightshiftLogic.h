@@ -196,8 +196,8 @@ bool nsReadSavedNumber(const char *path, long lo, long hi, long *value);
 // read/write only. False when any step fails; the old file then stays.
 bool nsWriteSavedNumber(const char *path, long value);
 // Whether a name from the collapsed-sections file is a menu section that
-// still exists ("ramp", "appearance"). The old "brightness" is not, so it is
-// dropped on load and gone after the next save.
+// still exists ("schedule", "ramp", "appearance"). The old "brightness" is
+// not, so it is dropped on load and gone after the next save.
 bool nsSectionKept(const char *name);
 
 // MARK: License server and purchase pages

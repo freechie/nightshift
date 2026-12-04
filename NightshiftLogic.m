@@ -606,7 +606,8 @@ bool nsWriteSavedNumber(const char *path, long value) {
 }
 
 bool nsSectionKept(const char *name) {
-  return name != NULL && (strcmp(name, "ramp") == 0 || strcmp(name, "appearance") == 0);
+  return name != NULL && (strcmp(name, "schedule") == 0 || strcmp(name, "ramp") == 0 ||
+                          strcmp(name, "appearance") == 0);
 }
 
 // MARK: License server and purchase pages

@@ -95,6 +95,12 @@ check(statusItemTitle(for: .on(Warmth(0)!), showWarmthInBar: true) == "0%", "the
 check(statusItemTitle(for: .unreadable, showWarmthInBar: true) == "", "a failed read leaves the bar untitled")
 check(statusItemTitle(for: .unavailable, showWarmthInBar: true) == "", "a missing client leaves the bar untitled")
 check(statusItemTitle(for: .on(Warmth(12)!), showWarmthInBar: false) == "", "the bar title stays empty when warmth in the bar is off")
+check(menuBarTitleReveal(current: "50%", previous: "", visible: false) == MenuBarTitleReveal(text: "50%", visible: true), "a new percent is shown")
+check(menuBarTitleReveal(current: "50%", previous: "50%", visible: true) == MenuBarTitleReveal(text: "50%", visible: true), "the same percent stays up while its time is running")
+check(menuBarTitleReveal(current: "50%", previous: "50%", visible: false) == MenuBarTitleReveal(text: "50%", visible: false), "a refresh of the same percent stays hidden")
+check(menuBarTitleReveal(current: "60%", previous: "50%", visible: false) == MenuBarTitleReveal(text: "60%", visible: true), "a changed percent is shown again")
+check(menuBarTitleReveal(current: "", previous: "50%", visible: true) == MenuBarTitleReveal(text: "", visible: false), "turning the bar percent off hides it")
+check(menuBarTitleSeconds == 3, "the bar percent hides after 3 seconds")
 check(menuBarWarmthShown(in: "") && menuBarWarmthShown(in: "icon horizon\n"), "a menubar file without warmth stays shown")
 check(menuBarWarmthShown(in: "warmth off\n") == false, "warmth off hides the bar percent")
 check(menuBarText(settingWarmth: false, in: "icon horizon\n") == "icon horizon\nwarmth off\n", "warmth off keeps the other menubar lines")
@@ -133,6 +139,10 @@ check(maxSliderDisplay(saved: 40, warmth: .off) == MaxSliderDisplay(value: 40, t
 check(maxSliderDisplay(saved: 0, warmth: .on(Warmth(30)!)) == MaxSliderDisplay(value: 30, text: "—"), "no max shows the current warmth and a dash")
 check(maxSliderDisplay(saved: 0, warmth: .off) == MaxSliderDisplay(value: 50, text: "—"), "no max while off shows 50 and a dash")
 check(maxSliderDisplay(saved: 101, warmth: .on(Warmth(30)!)) == MaxSliderDisplay(value: 30, text: "—"), "a max outside 1...100 counts as unset")
+check(maxFollowingWarmth(max: 50, warmth: 40) == 50, "warmth below max leaves max")
+check(maxFollowingWarmth(max: 50, warmth: 50) == 50, "warmth equal to max leaves max")
+check(maxFollowingWarmth(max: 50, warmth: 70) == 70, "warmth above max lifts max")
+check([80, 40].reduce(50) { maxFollowingWarmth(max: $0, warmth: $1) } == 80, "a later lower warmth does not pull max down")
 
 var clock = Calendar(identifier: .gregorian)
 clock.timeZone = TimeZone(secondsFromGMT: 0)!
@@ -146,6 +156,8 @@ check(collapsedSections(in: "brightness\nramp\n") == [.ramp], "a retired section
 check(collapsedSections(in: "  appearance  \n\nramp") == [.appearance, .ramp], "ramp and appearance are the sections that stick")
 check(collapsedSectionsText([.ramp, .appearance]) == "appearance\nramp\n", "sections are saved one name per line, sorted")
 check(collapsedSectionsText([]) == "", "an expanded menu saves an empty section list")
+check(collapsedSections(in: "schedule\n") == [.schedule], "schedule is a section")
+check(collapsedSectionsText([.schedule, .ramp, .appearance]) == "appearance\nramp\nschedule\n", "schedule is saved with the other sections")
 
 let live = MenuFiles.live()
 check(live.maxURL.lastPathComponent == "max", "max file is named max")
@@ -154,6 +166,8 @@ check(live.sectionsURL.lastPathComponent == "sections", "collapse is stored in s
 check(live.maxURL.deletingLastPathComponent().lastPathComponent == MenuFiles.swiftBundleID, "max uses the Swift app support folder")
 check(live.fullURL.deletingLastPathComponent() == live.maxURL.deletingLastPathComponent(), "full sits next to max")
 check(live.sectionsURL.deletingLastPathComponent() == live.maxURL.deletingLastPathComponent(), "sections sit next to max and full")
+check(live.legacyMaxURL?.deletingLastPathComponent().lastPathComponent == "nightshift", "a missing Swift max can come from the nightshift folder")
+check(live.legacyFullURL?.deletingLastPathComponent() == live.legacyMaxURL?.deletingLastPathComponent(), "the old full file sits next to the old max")
 
 @MainActor
 final class FakeControls {
@@ -165,6 +179,9 @@ final class FakeControls {
   var schedules: [ScheduleMode] = []
   var darks: [Bool] = []
   var tones: [Bool] = []
+  var customHours: CustomHours? = CustomHours(from: 22 * 60, to: 7 * 60)
+  var customWrites: [(Int, Int)] = []
+  var customWorks = true
 
   func facade(files: MenuFiles, warmth: FakeSource, showWarmthInBar: Bool = true) -> MenuFacade {
     warmth.controls = self
@@ -188,6 +205,13 @@ final class FakeControls {
       changeTrueTone: { on in
         self.tones.append(on)
         self.tone = on
+        return true
+      },
+      customWindow: { self.customHours },
+      changeCustomWindow: { from, to in
+        self.customWrites.append((from, to))
+        guard self.customWorks, let hours = CustomHours(from: from, to: to) else { return false }
+        self.customHours = hours
         return true
       },
       showWarmthInBar: showWarmthInBar
@@ -215,11 +239,31 @@ func menuTests() {
   check(mode == 0o600, "max is owner read/write only")
   try? Data("40x\n".utf8).write(to: files.maxURL)
   check(files.readMax() == nil, "a malformed max file is ignored")
+  let legacy = root.appendingPathComponent("legacy", isDirectory: true)
+  try? FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+  let carried = MenuFiles(
+    maxURL: root.appendingPathComponent("saved-max"),
+    fullURL: root.appendingPathComponent("saved-full"),
+    sectionsURL: root.appendingPathComponent("saved-sections"),
+    legacyMaxURL: legacy.appendingPathComponent("max"),
+    legacyFullURL: legacy.appendingPathComponent("full")
+  )
+  try? Data("100\n".utf8).write(to: carried.legacyMaxURL!)
+  try? Data("1320\n".utf8).write(to: carried.legacyFullURL!)
+  check(carried.readMax() == 100, "a missing Swift max shows the saved nightshift max")
+  check(carried.readFullAt() == 1320, "a missing Swift full shows the saved nightshift time")
+  check(carried.writeMax(80) && carried.readMax() == 80, "a Swift max replaces the old file")
+  try? Data("nope\n".utf8).write(to: carried.maxURL)
+  check(carried.readMax() == nil, "a bad Swift max does not fall back to the old file")
   check(files.writeMax(40) && files.writeFullAt(510) && files.readFullAt() == 510, "full at 8:30 round-trips")
   check(files.writeFullAt(1440) == false && files.readFullAt() == 510, "full at rejects minute 1440")
   check(files.writeCollapsed([.appearance, .ramp]), "sections save")
   check(files.readCollapsed() == [.appearance, .ramp], "sections read back")
   check((try? String(contentsOf: files.sectionsURL, encoding: .utf8)) == "appearance\nramp\n", "sections keep the ramp and appearance names")
+  check(files.writeCollapsed([.appearance, .ramp, .schedule]), "schedule collapse saves")
+  check(files.readCollapsed() == [.appearance, .ramp, .schedule], "schedule collapse reads back")
+  check((try? String(contentsOf: files.sectionsURL, encoding: .utf8)) == "appearance\nramp\nschedule\n", "schedule is stored with the other section names")
+  check(files.writeCollapsed([.appearance, .ramp]), "schedule collapse test restores the earlier list")
   try? "brightness\n".write(to: files.sectionsURL, atomically: true, encoding: .utf8)
   check(files.readCollapsed().isEmpty, "brightness is not a section anymore")
 
@@ -276,6 +320,15 @@ func menuTests() {
   controls.scheduleWorks = true
   let switched = facade.apply(.setSchedule(.off))
   check(switched.schedule == .off && controls.schedules == [.off, .off], "Off is sent as setMode")
+  check(facade.snapshot().customHours == CustomHours(from: 22 * 60, to: 7 * 60), "custom hours come from the schedule window")
+  let savedHours = facade.apply(.setCustomHours(from: 23 * 60, to: 6 * 60))
+  check(savedHours.customHours == CustomHours(from: 23 * 60, to: 6 * 60), "Turn On and Turn Off are saved together")
+  controls.customWorks = false
+  let keptHours = facade.apply(.setCustomHours(from: 60, to: 120))
+  check(keptHours.customHours == CustomHours(from: 23 * 60, to: 6 * 60), "a failed schedule write keeps the old hours")
+  controls.customWorks = true
+  let rejected = facade.apply(.setCustomHours(from: -1, to: 60))
+  check(rejected.customHours == CustomHours(from: 23 * 60, to: 6 * 60) && controls.customWrites.count == 2, "a time outside the day is not written")
 
   let dark = facade.apply(.setDarkMode(true))
   check(dark.darkModeOn && controls.darks == [true], "Dark mode is sent on")
@@ -292,6 +345,10 @@ func menuTests() {
   check(both.collapsed == [.ramp, .appearance], "appearance collapses too")
   let opened = facade.apply(.toggle(.ramp))
   check(opened.collapsed == [.appearance], "ramp opens again")
+  let scheduleClosed = facade.apply(.toggle(.schedule))
+  check(scheduleClosed.collapsed == [.appearance, .schedule], "schedule collapses")
+  let scheduleOpen = facade.apply(.toggle(.schedule))
+  check(scheduleOpen.collapsed == [.appearance], "schedule opens again")
 
   let fails = FakeSource(.on(Warmth(30)!))
   fails.applyWorks = false

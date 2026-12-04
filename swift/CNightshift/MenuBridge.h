@@ -20,6 +20,8 @@
 // Linked into nightshift-swift only. Night Shift schedule, True Tone, and
 // Dark mode for the menu. No ramp glide.
 BOOL nsSwiftSetMode(CBBlueLightClient *client, int mode);
+// Writes Turn On and Turn Off. Minutes are from midnight, 0..<1440.
+BOOL nsSwiftSetSchedule(CBBlueLightClient *client, int fromMinute, int toMinute);
 // NO when this Mac has no True Tone. Otherwise writes the switch.
 BOOL nsSwiftReadTrueTone(BOOL *enabled);
 BOOL nsSwiftSetTrueTone(BOOL on);

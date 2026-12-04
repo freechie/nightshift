@@ -27,13 +27,27 @@ enum ScheduleMode: Int, Equatable {
 }
 
 enum MenuSection: String, Hashable {
+  case schedule
   case ramp
   case appearance
+}
+
+// Turn On and Turn Off, minutes from midnight. Both have to land in one day.
+struct CustomHours: Equatable {
+  var from: Int
+  var to: Int
+
+  init?(from: Int, to: Int) {
+    guard (0..<1440).contains(from), (0..<1440).contains(to) else { return nil }
+    self.from = from
+    self.to = to
+  }
 }
 
 struct MenuSnapshot: Equatable {
   var warmth: WarmthReading
   var schedule: ScheduleMode
+  var customHours: CustomHours?
   var darkModeOn: Bool
   var trueTone: Bool?
   var rampLicensed: Bool
@@ -45,6 +59,7 @@ struct MenuSnapshot: Equatable {
   static let unavailable = MenuSnapshot(
     warmth: .unavailable,
     schedule: .off,
+    customHours: nil,
     darkModeOn: false,
     trueTone: nil,
     rampLicensed: false,
@@ -59,6 +74,7 @@ enum MenuIntent: Equatable {
   case setWarmth(Warmth)
   case stageWarmth(Warmth)
   case setSchedule(ScheduleMode)
+  case setCustomHours(from: Int, to: Int)
   case setMax(Int)
   case setFullAt(Int)
   case toggle(MenuSection)
@@ -201,6 +217,26 @@ func statusItemTitle(for reading: WarmthReading, showWarmthInBar: Bool) -> Strin
   }
 }
 
+// How long the percent stays beside the icon after it changes.
+let menuBarTitleSeconds: TimeInterval = 3
+
+// The bar text shows when it changes, then hides. A later refresh of the same
+// text stays hidden, so the ramp tick does not bring the percent back.
+struct MenuBarTitleReveal: Equatable {
+  var text: String
+  var visible: Bool
+}
+
+func menuBarTitleReveal(current: String, previous: String, visible: Bool) -> MenuBarTitleReveal {
+  if current.isEmpty {
+    return MenuBarTitleReveal(text: "", visible: false)
+  }
+  if current != previous {
+    return MenuBarTitleReveal(text: current, visible: true)
+  }
+  return MenuBarTitleReveal(text: previous, visible: visible)
+}
+
 struct RampControls: Equatable {
   var maxEnabled: Bool
   var fullAtEnabled: Bool
@@ -285,6 +321,12 @@ struct MaxSliderDisplay: Equatable {
   var text: String
 }
 
+// Warmth above the current max lifts it. Warmth below leaves it. A drag folds
+// samples in order, so a later lower value does not pull the max down.
+func maxFollowingWarmth(max current: Int, warmth: Int) -> Int {
+  warmth > current ? warmth : current
+}
+
 func maxSliderDisplay(saved: Int, warmth: WarmthReading) -> MaxSliderDisplay {
   if (1...100).contains(saved) {
     return MaxSliderDisplay(value: saved, text: "\(saved)%")
@@ -357,12 +399,15 @@ func savedNumber(in data: Data, lo: Int, hi: Int) -> Int? {
   return value
 }
 
-// Max, full, and section collapse all live under the Swift app's own
-// support folder so this menu never writes the ObjC nightshift files.
+// Max, full, and section collapse live under the Swift app's support folder.
+// Writes stay there. A missing max or full is read from the old nightshift
+// files so a value saved before the move still shows.
 struct MenuFiles {
   var maxURL: URL
   var fullURL: URL
   var sectionsURL: URL
+  var legacyMaxURL: URL? = nil
+  var legacyFullURL: URL? = nil
 
   static let swiftBundleID = "io.github.freechie.nightshift.swift"
 
@@ -371,15 +416,22 @@ struct MenuFiles {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? home.appendingPathComponent("Library/Application Support", isDirectory: true)
     let swift = base.appendingPathComponent(swiftBundleID, isDirectory: true)
+    let previous = base.appendingPathComponent("nightshift", isDirectory: true)
     return MenuFiles(
       maxURL: swift.appendingPathComponent("max"),
       fullURL: swift.appendingPathComponent("full"),
-      sectionsURL: swift.appendingPathComponent("sections")
+      sectionsURL: swift.appendingPathComponent("sections"),
+      legacyMaxURL: previous.appendingPathComponent("max"),
+      legacyFullURL: previous.appendingPathComponent("full")
     )
   }
 
   func readMax() -> Int? {
-    readNumber(at: maxURL, lo: 1, hi: 100)
+    if FileManager.default.fileExists(atPath: maxURL.path) {
+      return readNumber(at: maxURL, lo: 1, hi: 100)
+    }
+    guard let legacyMaxURL else { return nil }
+    return readNumber(at: legacyMaxURL, lo: 1, hi: 100)
   }
 
   func writeMax(_ value: Int) -> Bool {
@@ -388,7 +440,11 @@ struct MenuFiles {
   }
 
   func readFullAt() -> Int? {
-    readNumber(at: fullURL, lo: 0, hi: 1439)
+    if FileManager.default.fileExists(atPath: fullURL.path) {
+      return readNumber(at: fullURL, lo: 0, hi: 1439)
+    }
+    guard let legacyFullURL else { return nil }
+    return readNumber(at: legacyFullURL, lo: 0, hi: 1439)
   }
 
   func writeFullAt(_ minute: Int) -> Bool {
@@ -444,6 +500,8 @@ final class MenuFacade {
   private let trueTone: @MainActor () -> Bool?
   private let changeTrueTone: @MainActor (Bool) -> Bool
   private let hours: @MainActor () -> String
+  private let customWindow: @MainActor () -> CustomHours?
+  private let changeCustomWindow: @MainActor (Int, Int) -> Bool
 
   init(
     warmth: any WarmthSource,
@@ -456,6 +514,8 @@ final class MenuFacade {
     trueTone: @escaping @MainActor () -> Bool?,
     changeTrueTone: @escaping @MainActor (Bool) -> Bool,
     hours: @escaping @MainActor () -> String = { "—" },
+    customWindow: @escaping @MainActor () -> CustomHours? = { nil },
+    changeCustomWindow: @escaping @MainActor (Int, Int) -> Bool = { _, _ in false },
     showWarmthInBar: Bool = true
   ) {
     self.warmth = warmth
@@ -468,6 +528,8 @@ final class MenuFacade {
     self.trueTone = trueTone
     self.changeTrueTone = changeTrueTone
     self.hours = hours
+    self.customWindow = customWindow
+    self.changeCustomWindow = changeCustomWindow
     self.showWarmthInBar = showWarmthInBar
   }
 
@@ -477,6 +539,7 @@ final class MenuFacade {
     MenuSnapshot(
       warmth: warmth.read(),
       schedule: schedule(),
+      customHours: customWindow(),
       darkModeOn: darkMode(),
       trueTone: trueTone(),
       rampLicensed: ramp.isLicensed,
@@ -605,6 +668,9 @@ final class MenuFacade {
       stageWarmth(warmth)
     case .setSchedule(let mode):
       _ = changeSchedule(mode)
+    case .setCustomHours(let from, let to):
+      guard CustomHours(from: from, to: to) != nil else { break }
+      _ = changeCustomWindow(from, to)
     case .setMax(let percent):
       ramp.setMax(percent)
     case .setFullAt(let minute):

@@ -781,6 +781,7 @@ static void checkOldBrightnessSettings(void) {
   CHECK(!nsReadSavedNumber(brightPath, 1, 100, &stray));
   CHECK_EQ(stray, -1);
 
+  CHECK(nsSectionKept("schedule"));
   CHECK(nsSectionKept("ramp"));
   CHECK(nsSectionKept("appearance"));
   CHECK(!nsSectionKept("brightness"));

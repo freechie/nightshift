@@ -122,7 +122,7 @@ private final class TintSwatch: NSControl {
 
 private final class TintChooser: NSStackView {
   var onPick: ((BarTint) -> Void)?
-  private let accentLabel = NSTextField(labelWithString: "Accent")
+  private let accentLabel = NSTextField(labelWithString: "macOS Accent")
   private let well = NSColorWell()
   private var swatches: [TintSwatch] = []
   private var syncing = false
@@ -137,13 +137,18 @@ private final class TintChooser: NSStackView {
     setContentHuggingPriority(.defaultLow, for: .horizontal)
     accentLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     accentLabel.textColor = .secondaryLabelColor
-    accentLabel.setAccessibilityLabel("Accent color")
+    accentLabel.setAccessibilityLabel("macOS accent color")
     accentLabel.setContentHuggingPriority(.required, for: .horizontal)
     let accent = NSStackView(views: [accentLabel, swatch(for: .accent)])
     accent.orientation = .horizontal
     accent.alignment = .centerY
     accent.spacing = 4
     accent.setContentHuggingPriority(.required, for: .horizontal)
+    let lead = NSView()
+    lead.translatesAutoresizingMaskIntoConstraints = false
+    lead.setContentHuggingPriority(.init(1), for: .horizontal)
+    lead.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    addArrangedSubview(lead)
     addArrangedSubview(accent)
     setCustomSpacing(12, after: accent)
     for primary in BarPrimary.allCases {
@@ -160,11 +165,12 @@ private final class TintChooser: NSStackView {
     well.setContentHuggingPriority(.required, for: .horizontal)
     well.setContentCompressionResistancePriority(.required, for: .horizontal)
     addArrangedSubview(well)
-    let spacer = NSView()
-    spacer.translatesAutoresizingMaskIntoConstraints = false
-    spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-    spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    addArrangedSubview(spacer)
+    let trail = NSView()
+    trail.translatesAutoresizingMaskIntoConstraints = false
+    trail.setContentHuggingPriority(.init(1), for: .horizontal)
+    trail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    addArrangedSubview(trail)
+    lead.widthAnchor.constraint(equalTo: trail.widthAnchor).isActive = true
     show(.accent)
   }
 
@@ -260,7 +266,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
   private var licensePitch: NSTextField?
   private let buyButton = NSButton(title: "Unlock the ramp", target: nil, action: nil)
   private var buySection: NSView?
-  private let installID = NSTextField(labelWithString: "—")
   private let addMacButton = NSButton(title: "Add a Mac", target: nil, action: nil)
   private let redeemButton = NSButton(title: "Add this Mac", target: nil, action: nil)
   private let seatCode = NSTextField(labelWithString: "")
@@ -402,7 +407,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
         row("Open at login", caption: "Starts when you log in.", control: loginSwitch),
       ]),
       section("Menu bar", rows: [
-        row("Show percent", caption: "Warmth percent next to the icon.", control: warmthSwitch),
+        row("Show percent", caption: "Warmth percent next to the icon. Hides after a few seconds.", control: warmthSwitch),
       ]),
       section("Color", rows: [
         row("Bars and icon", caption: "One color for the bars and the icon.", control: tintChooser, below: true),
@@ -415,7 +420,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       ]),
       section("Schedule", rows: [
         row("Schedule", caption: "Custom uses your hours.", control: schedulePopup),
-        row("Hours", caption: "Set in System Settings › Displays › Night Shift.", control: hoursControl()),
+        row("Hours", caption: "Set in System Settings › Displays › Night Shift.", control: hoursControl(), verticalPadding: 18),
       ]),
       section("Evening Ramp", accessory: ProBadge(frame: .zero), rows: [
         row("Max", captionView: maxCaption, control: maxLine, below: true),
@@ -471,10 +476,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     seatField.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     seatField.alignment = .center
     seatField.widthAnchor.constraint(equalToConstant: 180).isActive = true
-    installID.font = .monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
-    installID.textColor = .secondaryLabelColor
-    installID.lineBreakMode = .byTruncatingMiddle
-    installID.isSelectable = true
   }
 
   private func show(page: SettingsPage) {
@@ -625,17 +626,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
           self.finishPurchase(code: Int(code), url: url, message: message)
         }
       }
-    }
-  }
-
-  @objc private func copyInstallID(_ sender: NSButton) {
-    let text = rampInstallID() as String? ?? ""
-    guard !text.isEmpty else { return }
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(text, forType: .string)
-    sender.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-      sender.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy Install ID")
     }
   }
 
@@ -806,10 +796,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       seatCode.isHidden = true
       seatCode.stringValue = ""
     }
-    let id = (rampInstallID() as String?) ?? ""
-    if !id.isEmpty {
-      installID.stringValue = id
-    }
   }
 
   private func showShortcuts() {
@@ -935,19 +921,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       column.bottomAnchor.constraint(equalTo: heroBox.bottomAnchor),
       about.widthAnchor.constraint(equalToConstant: 420),
     ])
-    installID.widthAnchor.constraint(lessThanOrEqualToConstant: 230).isActive = true
-    installID.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-    let copy = NSButton(
-      image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy Install ID") ?? NSImage(),
-      target: self,
-      action: #selector(copyInstallID(_:))
-    )
-    copy.bezelStyle = .rounded
-    copy.toolTip = "Copy"
-    copy.setAccessibilityLabel("Copy Install ID")
-    let idLine = NSStackView(views: [installID, copy])
-    idLine.orientation = .horizontal
-    idLine.spacing = 6
     heroBox.setContentHuggingPriority(.required, for: .horizontal)
     heroBox.setContentCompressionResistancePriority(.required, for: .horizontal)
     let top = section(nil, rows: [heroBox])
@@ -976,9 +949,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       purchase,
       adding,
       joining,
-      section("This Mac", rows: [
-        row("Install ID", caption: nil, control: idLine),
-      ]),
     ]
   }
 
@@ -1465,7 +1435,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       head.orientation = .horizontal
       head.alignment = .centerY
       head.spacing = 6
-      head.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 0)
       parts.append(head)
       header = head
     }
@@ -1474,9 +1443,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       let foot = NSTextField(wrappingLabelWithString: footer)
       foot.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
       foot.textColor = .secondaryLabelColor
-      foot.preferredMaxLayoutWidth = 460
+      foot.preferredMaxLayoutWidth = 480
       let footBox = NSStackView(views: [foot])
-      footBox.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
       parts.append(footBox)
     }
     let stack = NSStackView(views: parts)
@@ -1521,13 +1489,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     return box
   }
 
-  private func row(_ title: String, caption: String?, control: NSView?, below: Bool = false) -> NSView {
+  private func row(_ title: String, caption: String?, control: NSView?, below: Bool = false, verticalPadding: CGFloat = 10) -> NSView {
     let captionField = SettingsFormCaption(wrappingLabelWithString: caption ?? "")
     captionField.isHidden = caption == nil
-    return row(title, captionView: captionField, control: control, below: below)
+    return row(title, captionView: captionField, control: control, below: below, verticalPadding: verticalPadding)
   }
 
-  private func row(_ title: String, captionView: NSTextField, control: NSView?, below: Bool = false) -> NSView {
+  private func row(_ title: String, captionView: NSTextField, control: NSView?, below: Bool = false, verticalPadding: CGFloat = 10) -> NSView {
     let name = NSTextField(labelWithString: title)
     name.font = .systemFont(ofSize: NSFont.systemFontSize)
     name.lineBreakMode = .byTruncatingTail
@@ -1571,7 +1539,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     if below, let control {
       control.widthAnchor.constraint(equalTo: words.widthAnchor).isActive = true
     }
-    line.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+    line.edgeInsets = NSEdgeInsets(top: verticalPadding, left: 10, bottom: verticalPadding, right: 10)
     line.translatesAutoresizingMaskIntoConstraints = false
     let row = NSView()
     row.translatesAutoresizingMaskIntoConstraints = false

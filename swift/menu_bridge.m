@@ -25,6 +25,7 @@ extern void SLSSetAppearanceThemeSwitchesAutomatically(int automatic);
 
 @interface CBBlueLightClient (NightshiftMenu)
 - (BOOL)setMode:(int)mode;
+- (BOOL)setSchedule:(const BLSchedule *)schedule;
 @end
 
 @interface CBTrueToneClient : NSObject
@@ -51,6 +52,22 @@ BOOL nsSwiftSetMode(CBBlueLightClient *client, int mode) {
     return NO;
   }
   return [client setMode:mode];
+}
+
+// The runtime method takes a pointer to { {int,int} from; {int,int} to }.
+// The encoding is checked so a different layout is refused instead of written.
+BOOL nsSwiftSetSchedule(CBBlueLightClient *client, int fromMinute, int toMinute) {
+  if (client == nil || fromMinute < 0 || fromMinute >= 1440 || toMinute < 0 || toMinute >= 1440) {
+    return NO;
+  }
+  if (!encodingMatches(client, @selector(setSchedule:), "B24@0:8r^{?={?=ii}{?=ii}}16")) {
+    return NO;
+  }
+  BLSchedule schedule = {
+    .from = { fromMinute / 60, fromMinute % 60 },
+    .to = { toMinute / 60, toMinute % 60 },
+  };
+  return [client setSchedule:&schedule];
 }
 
 static CBTrueToneClient *toneClient(void) {

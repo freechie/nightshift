@@ -50,8 +50,26 @@ final class NightShiftClient: WarmthSource {
       changeDarkMode: { nsSwiftSetDarkMode($0) },
       trueTone: { self.readTrueTone() },
       changeTrueTone: { nsSwiftSetTrueTone($0) },
-      hours: { self.scheduleHoursText() }
+      hours: { self.scheduleHoursText() },
+      customWindow: { self.readCustomWindow() },
+      changeCustomWindow: { self.writeCustomWindow(from: $0, to: $1) }
     )
+  }
+
+  // The saved custom window, including while another schedule mode is active,
+  // so the Custom row can show Turn On and Turn Off before the mode switches.
+  private func readCustomWindow() -> CustomHours? {
+    var status = BLStatus()
+    guard readStatus(client, &status) else { return nil }
+    return CustomHours(
+      from: Int(status.schedule.from.hour) * 60 + Int(status.schedule.from.minute),
+      to: Int(status.schedule.to.hour) * 60 + Int(status.schedule.to.minute)
+    )
+  }
+
+  private func writeCustomWindow(from: Int, to: Int) -> Bool {
+    guard CustomHours(from: from, to: to) != nil else { return false }
+    return nsSwiftSetSchedule(client, Int32(from), Int32(to))
   }
 
   func scheduleHoursText() -> String {
