@@ -1,4 +1,4 @@
-// Copyright 2026 John
+// Copyright 2026 John Richard Molina
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -41,13 +41,13 @@ static NSString *appBinary(void) {
   NSString *dir = [NSString stringWithUTF8String:resolved].stringByDeletingLastPathComponent;
   NSFileManager *files = [NSFileManager defaultManager];
   NSString *beside = [dir stringByAppendingPathComponent:
-                               @"NightshiftSwift.app/Contents/MacOS/nightshift-swift"];
+                               @"Nightshift.app/Contents/MacOS/nightshift-swift"];
   if ([files isExecutableFileAtPath:beside]) {
     return beside;
   }
   NSString *installed = [[dir stringByDeletingLastPathComponent]
       stringByAppendingPathComponent:
-          @"NightshiftSwift.app/Contents/MacOS/nightshift-swift"];
+          @"Nightshift.app/Contents/MacOS/nightshift-swift"];
   if ([files isExecutableFileAtPath:installed]) {
     return installed;
   }
@@ -292,9 +292,10 @@ static void help(void) {
       "\n"
       "Evening ramp:\n"
       "  With a Custom schedule (nightshift schedule custom), warmth starts\n"
-      "  at 1 when the schedule begins and climbs to the max\n"
-      "  over two hours, or by the ramp time. It holds the max until the\n"
-      "  schedule ends. Sunset to Sunrise is left alone.\n"
+      "  at 1 when the schedule begins and glides to the max. Full at is\n"
+      "  the climax. With none set, the max arrives 8 hours from now, or\n"
+      "  when the schedule ends if that is sooner. It then holds the max.\n"
+      "  Sunset to Sunrise is left alone.\n"
       "\n"
       "  Setting a warmth below the max glides from there to the max. A\n"
       "  warmth above the max becomes the new max. With no max saved, the\n"
@@ -303,7 +304,7 @@ static void help(void) {
       "  evening starts.\n"
       "\n"
       "Menu bar:\n"
-      "  Nightshift Swift keeps an icon in the menu bar. Release Current or Max\n"
+      "  Nightshift keeps an icon in the menu bar. Release Current or Max\n"
       "  to set warmth or the max. Type the Full at time, hour then minute.\n"
       "  24-hour hides AM/PM. The menu also has Dark mode, True Tone,\n"
       "  Night Shift Off, Custom, or Sunset, and Quit. Settings opens\n"
@@ -313,12 +314,12 @@ static void help(void) {
       "  nightshift command.\n"
       "\n"
       "Notifications:\n"
-      "  Schedule, clock, and warmth start Nightshift Swift when nothing is\n"
+      "  Schedule, clock, and warmth start Nightshift when nothing is\n"
       "  listening. Plain nightshift only reports, so it says Nightshift isn't\n"
       "  running instead.\n"
       "\n"
       "Files, in ~/Library/Application Support/nightshift:\n"
-      "  nightshiftd.sock  How the command talks to Nightshift Swift\n"
+      "  nightshiftd.sock  How the command talks to Nightshift\n"
       "  clock            12-hour or 24-hour for Full at\n"
       "Max, full, and menu sections live under\n"
       "  ~/Library/Application Support/io.github.freechie.nightshift.swift/\n");
@@ -405,7 +406,7 @@ int main(int argc, const char *argv[]) {
         return 0;
       }
       fprintf(stderr, sent < 0 ? "Nightshift isn't running\n"
-                                 "Open NightshiftSwift.app, or set a warmth with nightshift <0-100>\n"
+                                 "Open Nightshift.app, or set a warmth with nightshift <0-100>\n"
                                : "failed to reach Nightshift\n");
       return 1;
     }

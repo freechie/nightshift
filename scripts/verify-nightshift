@@ -1,11 +1,11 @@
 #!/bin/sh
-# Drive Nightshift Swift for verification. One system Night Shift display is
+# Drive Nightshift for verification. One system Night Shift display is
 # shared by every copy of the app, so this refuses a second process and never
 # kills a process it did not start.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-APP="$ROOT/NightshiftSwift.app"
+APP="$ROOT/Nightshift.app"
 BIN="$APP/Contents/MacOS/nightshift-swift"
 UI="$ROOT/scripts/verify-nightshift-ui.applescript"
 RUN="${NIGHTSHIFT_VERIFY_RUN:-/tmp/nightshift-verify-run}"
@@ -87,7 +87,7 @@ case "$cmd" in
         sleep 0.1
       done
       if [ "$count" -ne 1 ]; then
-        echo "launch: Nightshift Swift did not become ready" >&2
+        echo "launch: Nightshift did not become ready" >&2
         exit 1
       fi
       echo "$pids" >"$RUN/started.pid"

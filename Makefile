@@ -24,7 +24,7 @@ DIST := dist
 STAGE := $(DIST)/root
 ZIP := $(DIST)/Nightshift.zip
 # The Swift rewrite: its own app, bundle id and build folder.
-SWIFT_APP := NightshiftSwift.app
+SWIFT_APP := Nightshift.app
 SWIFT_BUILD := build/swift
 SWIFT_SRC := swift/main.swift swift/App.swift swift/NightShiftClient.swift swift/Warmth.swift swift/WarmthHold.swift swift/HotKeys.swift swift/Ramp.swift swift/MenuModel.swift swift/MenuPanel.swift swift/Settings.swift swift/CommandWire.swift swift/CommandListener.swift
 # Needs Swift 6 (Xcode 16 or later) and an Apple silicon Mac: it builds
@@ -104,6 +104,7 @@ swift-tests: swift/Tests/main.swift swift/Warmth.swift swift/WarmthHold.swift sw
 
 $(SWIFT_APP)/Contents/MacOS/nightshift-swift: nightshift-swift swift/Info.plist
 	mkdir -p $(dir $@)
+	rm -rf NightshiftSwift.app
 	cp swift/Info.plist $(SWIFT_APP)/Contents/
 	cp nightshift-swift $@
 	sh scripts/dev-sign.sh $(SWIFT_APP)
@@ -112,8 +113,8 @@ install: all license-server-check
 	@./license-server-check install
 	install -d $(PREFIX)/bin
 	install -m 755 nightshift $(PREFIX)/bin
-	rm -rf $(PREFIX)/NightshiftSwift.app
-	cp -R $(SWIFT_APP) $(PREFIX)/NightshiftSwift.app
+	rm -rf $(PREFIX)/Nightshift.app
+	cp -R $(SWIFT_APP) $(PREFIX)/Nightshift.app
 
 # A release must carry a usable license server: checked before anything is
 # built, so a bad or missing LICENSE_SERVER stops here with the reason.

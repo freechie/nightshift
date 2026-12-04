@@ -1,4 +1,4 @@
--- Drive the Nightshift Swift status item. Printed lines are the contract
+-- Drive the Nightshift status item. Printed lines are the contract
 -- scripts/verify-nightshift parses. The status item's title is the warmth
 -- percent, so the stable handle is the description "Nightshift".
 on run argv
