@@ -11,7 +11,9 @@
     <h1>Privacy Policy</h1>
     <p>Nightshift has no account.</p>
     <p>This Mac keeps an install id and an install secret in Application Support. The license server stores the SHA-256 of that secret. It does not store the secret.</p>
-    <p>Stripe holds the email and the payment method for Nightshift Pro. The app sends the install secret only to the license server built into that copy.</p>
+    <p>The license server also keeps the install id, the Stripe customer id, and the day the license runs through. A code for another Mac is kept as a hash for 15 minutes.</p>
+    <p>Stripe holds the email and the payment method for Nightshift Pro. Its subscription record includes the install id and the hash of the secret.</p>
+    <p>The app sends the install secret only to its license server. Checking for updates asks GitHub and sends neither the id nor the secret.</p>
     <nav>
       <a href="index.html">Nightshift</a>
       <a href="acknowledgements.html">Acknowledgements</a>

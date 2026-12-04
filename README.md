@@ -1,7 +1,7 @@
 # Night Shift
 
-Set your nightshift warmth intensity from the menu bar or CLI.
-Save an Evening Ramp time to set when the ramp will reach max intensity.
+Change your Night Shift intensity from the menu bar or the CLI.
+Set a max value to create a ramp that glides Night Shift to it throughout the day, reaching the climax at the time you choose.
 
 The evening ramp is available as a one-time purchase for pro users.
 
@@ -15,7 +15,7 @@ Release the **Color temperature** slider to set the warmth intensity. Release th
 
 Nightshift applies your schedule and **current** warmth intensity from System Settings.
 
-The Evening Ramp, once purchased, glides on a pleasant curve towards your max intensity.
+The Evening Ramp, once purchased, glides toward your max and reaches it at the time you set. With no time set, that climax is 8 hours from now, or the end of the schedule when that comes first.
 
 Until you set a new max warmth, the current warmth is the max. Sunset to Sunrise works as is.
 

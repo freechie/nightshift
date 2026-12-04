@@ -1,4 +1,4 @@
-// Copyright 2026 John
+// Copyright 2026 John Richard Molina
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -34,10 +34,10 @@ int nsGlideEnd(int now, int scheduleEnd, int fullAt, int glideMinutes);
 bool nsClockInSchedule(int start, int end, int clock);
 // clock comes after now and no later than the next turn-on.
 bool nsAheadOfTurnOn(int now, int start, int clock);
-// The Full at an evening uses: the saved clock when it is inside the
-// schedule, else rampMinutes after the start (or the schedule's end when it
-// is shorter). -1 for an empty schedule.
-int nsDefaultFullAt(int start, int end, int rampClock, int rampMinutes);
+// The climax an evening uses: the saved clock when it is inside the
+// schedule, otherwise 8 hours after now when that still falls in the
+// schedule, otherwise the schedule's end. -1 for an empty schedule.
+int nsDefaultFullAt(int start, int end, int rampClock, int now);
 
 // Hotkey id 1 lowers Night Shift intensity, id 2 raises it.
 // 0 is any other id. The chord is a Carbon hotkey, which does not repeat,
@@ -161,12 +161,15 @@ int nsShortcutNotice(unsigned hotKeyID, const char *name, NSShortcutState state,
 
 // MARK: Daemon socket commands
 
-// The first word of one socket line. Anything else, including the removed
-// "brightness", "ddc" and "keys", is kNSCommandUnknown and is answered
-// "failed" before any handler runs. status is exact. max and ramp need a
-// value. schedule, clock, login, dark and tone are the word alone or the
-// word, a space, and a value. A line that starts with a number (after
-// spaces, an optional sign) is a warmth; its value is checked later.
+// The first word of one socket line. A line is unknown unless every byte
+// is a letter, a digit, a space, a tab, or a sign. That drops a second
+// command, a quote, or a newline before any handler runs. Anything else,
+// including the removed "brightness", "ddc" and "keys", is
+// kNSCommandUnknown and is answered "failed". status is exact. max and
+// ramp need a value. schedule, clock, login, dark and tone are the word
+// alone or the word, a space, and a value. A line that starts with a
+// number (after spaces, an optional sign) is a warmth; its value is
+// checked later.
 typedef enum {
   kNSCommandUnknown = 0,
   kNSCommandStatus,

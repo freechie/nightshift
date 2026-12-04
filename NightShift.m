@@ -1,4 +1,4 @@
-// Copyright 2026 John
+// Copyright 2026 John Richard Molina
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -821,6 +821,19 @@ NSString *rampInstallID(void) {
   }
 }
 
+BOOL rampSeatCodeWellFormed(NSString *code) {
+  if (code.length != 10) {
+    return NO;
+  }
+  for (NSUInteger i = 0; i < code.length; i++) {
+    unichar c = [code characterAtIndex:i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+      return NO;
+    }
+  }
+  return YES;
+}
+
 static BOOL validInstallSecret(NSString *text) {
   if (text.length != 64) {
     return NO;
@@ -1440,9 +1453,10 @@ int rampMintSeatCode(NSString **codeOut, NSString **stderrLine) {
   if (status == 200 && received != nil) {
     id parsed = [NSJSONSerialization JSONObjectWithData:received options:0 error:NULL];
     NSString *code = [parsed isKindOfClass:[NSDictionary class]] ? ((NSDictionary *)parsed)[@"code"] : nil;
-    if ([code isKindOfClass:[NSString class]] && code.length > 0) {
+    NSString *normalized = [code isKindOfClass:[NSString class]] ? code.lowercaseString : nil;
+    if (rampSeatCodeWellFormed(normalized)) {
       if (codeOut != NULL) {
-        *codeOut = code;
+        *codeOut = normalized;
       }
       return 0;
     }
@@ -1462,12 +1476,17 @@ int rampRedeemSeatCode(NSString *code, NSString **stdoutLine, NSString **stderrL
   }
   NSString *trimmed = [[code stringByTrimmingCharactersInSet:
                                  [NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+  if (!rampSeatCodeWellFormed(trimmed)) {
+    if (stderrLine != NULL) {
+      *stderrLine = @"That code was not accepted.";
+    }
+    return 2;
+  }
   NSString *installID = rampInstallID();
   NSString *origin = rampServerOrigin();
-  if (installID == nil || origin == nil || trimmed.length == 0) {
+  if (installID == nil || origin == nil) {
     if (stderrLine != NULL) {
-      *stderrLine = trimmed.length == 0 ? @"That code was not accepted."
-                                        : @"could not reach the license server";
+      *stderrLine = @"could not reach the license server";
     }
     return 2;
   }
@@ -1547,13 +1566,21 @@ NSString *warmthSentence(long now, long maxv, const char *state, int full) {
   if (state != NULL && strcmp(state, "off") == 0) {
     return [NSString stringWithFormat:@"off, max %ld", maxv];
   }
-  if (now == maxv) {
-    return [NSString stringWithFormat:@"Warmth is at %ld%%", now];
-  }
   if (full >= 0 && state != NULL && strcmp(state, "ramping") == 0) {
     return [NSString
         stringWithFormat:@"Warmth is at %ld%%, reaching %ld%% at %@", now,
                          maxv, clockString(full)];
+  }
+  if (full >= 0 && state != NULL && strcmp(state, "holding") == 0) {
+    return [NSString stringWithFormat:@"Warmth is at %ld%%, holding the max at %@", now,
+                                      clockString(full)];
+  }
+  if (now == maxv) {
+    return [NSString stringWithFormat:@"Warmth is at %ld%%", now];
+  }
+  if (full >= 0 && state != NULL && strcmp(state, "idle") == 0) {
+    return [NSString stringWithFormat:@"Warmth is at %ld%%, max %ld%%, Full at %@", now,
+                                      maxv, clockString(full)];
   }
   return [NSString stringWithFormat:@"Warmth is at %ld%%, max %ld%%", now,
                                     maxv];

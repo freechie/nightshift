@@ -72,11 +72,11 @@ static void checkRamp(void) {
   CHECK(!nsAheadOfTurnOn(600, 1260, 600));
   CHECK(!nsAheadOfTurnOn(1260, 1260, 1300));
 
-  CHECK_EQ(nsDefaultFullAt(1260, 420, 1380, 120), 1380);
-  CHECK_EQ(nsDefaultFullAt(1260, 420, 600, 120), 1380);
-  CHECK_EQ(nsDefaultFullAt(1260, 420, -1, 180), 0);
-  CHECK_EQ(nsDefaultFullAt(1260, 1290, -1, 120), 1290);
-  CHECK_EQ(nsDefaultFullAt(1260, 1260, -1, 120), -1);
+  CHECK_EQ(nsDefaultFullAt(1260, 420, 1380, 1265), 1380);
+  CHECK_EQ(nsDefaultFullAt(1260, 420, -1, 1265), 305);
+  CHECK_EQ(nsDefaultFullAt(1260, 420, 600, 120), 420);
+  CHECK_EQ(nsDefaultFullAt(1260, 1290, -1, 1260), 1290);
+  CHECK_EQ(nsDefaultFullAt(1260, 1260, -1, 1260), -1);
 }
 
 
@@ -101,7 +101,7 @@ static void checkCommandWarmth(void) {
   CHECK(!nsShortcutHeld(ctrlOptCmd, true, ctrlOptCmd | kNSHotKeyShift));
   CHECK(nsShortcutHeld(kNSHotKeyCommand, true, kNSHotKeyCommand));
 
-  // Measured on John's Mac: menu open 100.0 to 108.5, presses held by macOS
+  // Measured on John Richard Molina's Mac: menu open 100.0 to 108.5, presses held by macOS
   // until close are dropped, and a release after close still counts.
   CHECK(!nsHotKeyDuringMenu(101.7, -1, -1, true));
   CHECK(nsHotKeyDuringMenu(101.7, 100.0, 108.5, true));
@@ -823,7 +823,8 @@ static void checkOldBrightnessSettings(void) {
 static void checkDaemonCommands(void) {
   const char *gone[] = {"ddc", "brightness", "brightness 3 40", "brightness 3", "keys",
                         "keys on", "", "bright", "statusx", "status ", "max", "ramp",
-                        "maxx 3", "schedulex", "dark-on", "DDC", "Brightness 1 2", "\x01"};
+                        "maxx 3", "schedulex", "dark-on", "DDC", "Brightness 1 2", "\x01",
+                        "max 60;id", "schedule custom|sh", "40`id`", "ramp 1230\nid"};
   for (size_t i = 0; i < sizeof(gone) / sizeof(gone[0]); i++) {
     CHECK_EQ(nsDaemonCommand(gone[i]), kNSCommandUnknown);
   }

@@ -1,4 +1,4 @@
-// Copyright 2026 John
+// Copyright 2026 John Richard Molina
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -55,6 +55,20 @@ static NSString *plainSpaces(NSString *text) {
                                range:NSMakeRange(0, raw.length)];
   }
   return raw;
+}
+
+static void checkSeatCode(void) {
+  expectBool(@"seat code shape", rampSeatCodeWellFormed(@"0123456789"), YES);
+  expectBool(@"seat code upper", rampSeatCodeWellFormed(@"ABCDEF0123"), YES);
+  expectBool(@"seat code short", rampSeatCodeWellFormed(@"012345678"), NO);
+  expectBool(@"seat code extra", rampSeatCodeWellFormed(@"0123456789;id"), NO);
+  expectBool(@"seat code newline", rampSeatCodeWellFormed(@"012345678\n"), NO);
+  expectBool(@"seat code empty", rampSeatCodeWellFormed(@"") , NO);
+  expectBool(@"seat code nil", rampSeatCodeWellFormed(nil), NO);
+  NSString *err = nil;
+  expectLong(@"redeem refuses a second command",
+             rampRedeemSeatCode(@"nope;$(id)", NULL, &err), 2);
+  expectText(@"redeem refusal", err, @"That code was not accepted.");
 }
 
 static void checkParsers(void) {
@@ -181,8 +195,12 @@ static void checkSentences(void) {
   expectText(@"off", warmthSentence(0, 90, "off", -1), @"off, max 90");
   expectText(@"at max", warmthSentence(90, 90, "holding", -1),
              @"Warmth is at 90%");
-  expectText(@"holding", warmthSentence(40, 90, "holding", 22 * 60),
-             @"Warmth is at 40%, max 90%");
+  expectText(@"holding", plainSpaces(warmthSentence(40, 90, "holding", 22 * 60)),
+             @"Warmth is at 40%, holding the max at 10:00 PM");
+  expectText(@"holding at max", plainSpaces(warmthSentence(90, 90, "holding", 22 * 60)),
+             @"Warmth is at 90%, holding the max at 10:00 PM");
+  expectText(@"idle full at", plainSpaces(warmthSentence(40, 90, "idle", 22 * 60)),
+             @"Warmth is at 40%, max 90%, Full at 10:00 PM");
 }
 
 static NSString *tokenFor(NSString *payload, const uint8_t *sig) {
@@ -702,6 +720,7 @@ int main(void) {
   isolateHome();
   @autoreleasepool {
     checkParsers();
+    checkSeatCode();
     checkMath();
     checkSentences();
     checkLicense();

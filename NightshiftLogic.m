@@ -1,4 +1,4 @@
-// Copyright 2026 John
+// Copyright 2026 John Richard Molina
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -77,7 +77,7 @@ bool nsAheadOfTurnOn(int now, int start, int clock) {
   return untilStart > 0 && untilClock > 0 && untilClock <= untilStart;
 }
 
-int nsDefaultFullAt(int start, int end, int rampClock, int rampMinutes) {
+int nsDefaultFullAt(int start, int end, int rampClock, int now) {
   int length = between(start, end);
   if (length == 0) {
     return -1;
@@ -85,8 +85,14 @@ int nsDefaultFullAt(int start, int end, int rampClock, int rampMinutes) {
   if (rampClock >= 0 && nsClockInSchedule(start, end, rampClock)) {
     return rampClock;
   }
-  int ramp = length < rampMinutes ? length : rampMinutes;
-  return (start + ramp) % 1440;
+  if (now < 0 || now >= 1440) {
+    return end;
+  }
+  int climax = (now + 8 * 60) % 1440;
+  if (nsClockInSchedule(start, end, climax) && between(now, climax) <= between(now, end)) {
+    return climax;
+  }
+  return end;
 }
 
 int nsCommandWarmthDirection(unsigned hotKeyID) {
@@ -507,8 +513,20 @@ static bool commandWord(const char *line, const char *word, bool bare, bool valu
   return valued && line[n] == ' ';
 }
 
+static bool daemonLineChars(const char *line) {
+  for (const unsigned char *p = (const unsigned char *)line; *p != '\0'; p++) {
+    unsigned char c = *p;
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' ||
+        c == '\t' || c == '+' || c == '-') {
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 NSDaemonCommand nsDaemonCommand(const char *line) {
-  if (line == NULL) {
+  if (line == NULL || !daemonLineChars(line)) {
     return kNSCommandUnknown;
   }
   if (strcmp(line, "status") == 0) {

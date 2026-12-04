@@ -1,4 +1,4 @@
-// Copyright 2026 John
+// Copyright 2026 John Richard Molina
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -84,8 +84,11 @@ NSURL *rampWorkspaceURL(NSString *text);
 int rampInstallReported(NSString *token, NSString **stdoutLine, NSString **stderrLine);
 int rampBeginPurchase(NSString **openURL, BOOL *portal, NSString **stdoutLine,
                       NSString **stderrLine);
+// Exactly 10 hex digits, the seat code the license server mints. Any case.
+BOOL rampSeatCodeWellFormed(NSString *code);
 // A code another Mac can redeem onto this purchase. 0 and *codeOut on
-// success. 2 and *stderrLine when this Mac can't add one.
+// success. The code shown is the 10 hex digits, never the raw reply.
+// 2 and *stderrLine when this Mac can't add one.
 int rampMintSeatCode(NSString **codeOut, NSString **stderrLine);
 // Redeems a code from a Mac that already holds the purchase. Saves the
 // token for this Mac. 0 on success, 2 and *stderrLine otherwise.

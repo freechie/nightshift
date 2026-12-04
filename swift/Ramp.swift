@@ -132,7 +132,6 @@ private func logNotice(_ notice: RampNotice) {
 /// Owns the ramp state and is the only writer of the max and full files.
 @MainActor
 final class RampEngine {
-  static let rampMinutes = 120
   static let glideMinutes = 30
   static let armMinutes = 2
   // The daemon glides toward 50 before any max is saved.
@@ -175,8 +174,31 @@ final class RampEngine {
     let max = settings.max?.percent ?? -1
     let minute = hardware.minuteNow()
     let state = statusWireState(enabled: status.enabled, phase: phase, now: minute)
-    let full = phase.glide?.toMinute.value ?? -1
+    let full = status.mode == .custom && status.window != nil
+      ? (shownFullAt(status: status, now: minute) ?? -1)
+      : -1
     return (nowStrength, max, state, full)
+  }
+
+  func minuteNow() -> Minute? { hardware.minuteNow() }
+
+  /// The minute Full at shows. A saved time or the evening's chosen climax
+  /// wins. Before the evening chooses, this is 8 hours from now, or the
+  /// schedule's end when that is sooner. Nothing here is written.
+  func shownFullAt() -> Int? {
+    guard let now = hardware.minuteNow() else { return settings.fullAtClock?.value }
+    return shownFullAt(status: hardware.nightShift(), now: now)
+  }
+
+  /// Full at from a status the caller already read. Does not read Night Shift again.
+  func shownFullAt(status: NightShiftStatus?, now: Minute?) -> Int? {
+    if let now, let status, status.mode == .custom, let window = status.window {
+      if let chosen = tonight.fullAt { return chosen.value }
+      let saved = Int32(settings.fullAtClock?.value ?? -1)
+      let minute = Int(nsDefaultFullAt(window.start.c, window.end.c, saved, now.c))
+      if minute >= 0 { return minute }
+    }
+    return settings.fullAtClock?.value
   }
 
   /// Socket `max`: save always; retarget only inside an enabled Custom window.
@@ -187,7 +209,7 @@ final class RampEngine {
     guard (1...100).contains(percent) else { return .invalid }
     guard rememberMax(percent) else { return .saveFailed }
     if let scheduled = customNow(), scheduled.window.contains(scheduled.now), scheduled.status.enabled {
-      ensureFullAt(scheduled.window)
+      ensureFullAt(scheduled.window, now: scheduled.now)
       retarget(scheduled.now, from: hardware.strength() ?? applied ?? percent, end: scheduled.window.end)
       return .retargeted
     }
@@ -233,7 +255,7 @@ final class RampEngine {
     }
     raiseMax(warmth.percent)
     if let scheduled, inWindow {
-      ensureFullAt(scheduled.window)
+      ensureFullAt(scheduled.window, now: scheduled.now)
       retarget(scheduled.now, from: stored, end: scheduled.window.end)
     } else if phase == .suspended {
       phase = .idle
@@ -291,11 +313,11 @@ final class RampEngine {
     guard let current = hardware.strength() else { return }
     if phase == .suspended || (phase == .idle && settings.max == nil) {
       guard adoptCurrentMax(current) else { return }
-      ensureFullAt(window)
+      ensureFullAt(window, now: now)
       retarget(now, from: current, end: window.end)
       return
     }
-    if phase == .idle { beginEvening(window) }
+    if phase == .idle { beginEvening(window, now: now) }
     guard let glide = phase.glide else { return }
     glideStep(now, glide, current: current, end: window.end, early: false)
   }
@@ -307,7 +329,7 @@ final class RampEngine {
     guard (1...100).contains(percent) else { return .invalid }
     guard rememberMax(percent) else { return .saveFailed }
     if let scheduled = customNow(), scheduled.window.contains(scheduled.now), scheduled.status.enabled {
-      ensureFullAt(scheduled.window)
+      ensureFullAt(scheduled.window, now: scheduled.now)
       // Glides to a lower max instead of jumping.
       retarget(scheduled.now, from: hardware.strength() ?? applied ?? percent, end: scheduled.window.end)
       return .retargeted
@@ -417,17 +439,17 @@ final class RampEngine {
     if applied != nil { announce(now) }
   }
 
-  private func beginEvening(_ window: ScheduleWindow) {
+  private func beginEvening(_ window: ScheduleWindow, now: Minute) {
     guard settings.max != nil else { return }
-    ensureFullAt(window)
+    ensureFullAt(window, now: now)
     guard let fullAt = tonight.fullAt else { return }
     phase = .gliding(Glide(from: window.start, value: 1, to: fullAt))
   }
 
-  private func ensureFullAt(_ window: ScheduleWindow) {
+  private func ensureFullAt(_ window: ScheduleWindow, now: Minute) {
     guard tonight.fullAt == nil else { return }
     let saved = Int32(settings.fullAtClock?.value ?? -1)
-    tonight.fullAt = Minute(nsDefaultFullAt(window.start.c, window.end.c, saved, Int32(Self.rampMinutes)))
+    tonight.fullAt = Minute(nsDefaultFullAt(window.start.c, window.end.c, saved, now.c))
   }
 
   /// Max only rises on its own: a manual warmth above it becomes the new max.
