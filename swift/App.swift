@@ -11,6 +11,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var barTitleTimer: Timer?
   private var barTitleText = ""
   private var barTitleVisible = false
+  private var menuOpen = false
+  private var cachedBarImage: NSImage?
+  private var cachedBarTint: BarTint?
   // True while Color temp is mid-drag (stageWarmth). Blocks hotkey holds.
   private var warmthDragging = false
   private let settings = SettingsController()
@@ -138,17 +141,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     rampTick()
   }
 
+  // The menu is closed: this timer does not fire while it is tracking.
+  // Update the bar. menuWillOpen reads the menu.
   private func rampTick() {
     guard let menuFacade else { return }
-    show(menuFacade.rampTick())
+    if menuOpen {
+      show(menuFacade.snapshotAfterTick())
+      return
+    }
+    let reading = menuFacade.warmthAfterTick()
+    guard let button = statusItem.button else { return }
+    let title = statusItemTitle(for: reading, showWarmthInBar: menuFacade.showWarmthInBar)
+    applyBarTitle(title, to: button)
   }
 
   func menuWillOpen(_ menu: NSMenu) {
+    menuOpen = true
     show(menuFacade?.snapshot() ?? .unavailable)
     WarmthHotKeys.shared.menuWillOpen()
   }
 
   func menuDidClose(_ menu: NSMenu) {
+    menuOpen = false
     WarmthHotKeys.shared.menuDidClose()
   }
 
@@ -206,8 +220,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func applyBarTitle(_ title: String, to button: NSStatusBarButton) {
-    if let image = menuBarImage(for: barTint()) {
-      button.image = image
+    let tint = barTint()
+    if cachedBarImage == nil || cachedBarTint != tint {
+      cachedBarImage = menuBarImage(for: tint)
+      cachedBarTint = tint
+    }
+    if let cachedBarImage {
+      button.image = cachedBarImage
     }
     let previous = barTitleText
     let reveal = menuBarTitleReveal(current: title, previous: previous, visible: barTitleVisible)
@@ -264,6 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func systemColorsChanged(_ notification: Notification) {
+    cachedBarImage = nil
     show(menuFacade?.snapshot() ?? .unavailable)
   }
 }

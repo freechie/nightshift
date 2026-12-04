@@ -1,4 +1,4 @@
-// Copyright 2026 John
+// Copyright 2026 John Richard Molina
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -18,15 +18,27 @@ import Carbon
 import CNightshift
 import ServiceManagement
 
+// The update check does not follow a redirect, so a release reply cannot
+// come from another host.
+private final class UpdateFetch: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession,
+    task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest
+  ) async -> URLRequest? {
+    _ = (session, task, response, request)
+    return nil
+  }
+}
+
 private enum SettingsPage: String, CaseIterable {
   case settings
-  case license
   case about
 
   var title: String {
     switch self {
     case .settings: "Settings"
-    case .license: "License"
     case .about: "About"
     }
   }
@@ -34,7 +46,6 @@ private enum SettingsPage: String, CaseIterable {
   var symbol: String {
     switch self {
     case .settings: "slider.horizontal.3"
-    case .license: "checkmark.seal"
     case .about: "info.circle"
     }
   }
@@ -131,9 +142,9 @@ private final class TintChooser: NSStackView {
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     orientation = .horizontal
-    alignment = .centerY
+    alignment = .bottom
     distribution = .fill
-    spacing = 6
+    spacing = 4
     setContentHuggingPriority(.defaultLow, for: .horizontal)
     accentLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
     accentLabel.textColor = .secondaryLabelColor
@@ -150,10 +161,22 @@ private final class TintChooser: NSStackView {
     lead.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     addArrangedSubview(lead)
     addArrangedSubview(accent)
-    setCustomSpacing(12, after: accent)
+    let rule = hairline()
+    addArrangedSubview(rule)
+    setCustomSpacing(8, after: accent)
+    setCustomSpacing(8, after: rule)
+    var lastPrimary: NSView?
     for primary in BarPrimary.allCases {
-      addArrangedSubview(swatch(for: .primary(primary)))
+      let item = swatch(for: .primary(primary))
+      addArrangedSubview(item)
+      lastPrimary = item
     }
+    let customRule = hairline()
+    addArrangedSubview(customRule)
+    if let lastPrimary {
+      setCustomSpacing(8, after: lastPrimary)
+    }
+    setCustomSpacing(8, after: customRule)
     well.colorWellStyle = .minimal
     well.color = barFillColor(custom)
     well.target = self
@@ -164,7 +187,18 @@ private final class TintChooser: NSStackView {
     well.heightAnchor.constraint(equalToConstant: 28).isActive = true
     well.setContentHuggingPriority(.required, for: .horizontal)
     well.setContentCompressionResistancePriority(.required, for: .horizontal)
-    addArrangedSubview(well)
+    let customLabel = NSTextField(labelWithString: "Custom")
+    customLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    customLabel.textColor = .secondaryLabelColor
+    customLabel.alignment = .center
+    customLabel.lineBreakMode = .byClipping
+    customLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let customColumn = NSStackView(views: [customLabel, well])
+    customColumn.orientation = .vertical
+    customColumn.alignment = .centerX
+    customColumn.spacing = 2
+    customColumn.setContentHuggingPriority(.required, for: .horizontal)
+    addArrangedSubview(customColumn)
     let trail = NSView()
     trail.translatesAutoresizingMaskIntoConstraints = false
     trail.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -172,6 +206,25 @@ private final class TintChooser: NSStackView {
     addArrangedSubview(trail)
     lead.widthAnchor.constraint(equalTo: trail.widthAnchor).isActive = true
     show(.accent)
+  }
+
+  private func hairline() -> NSView {
+    let rule = MenuHairline(frame: .zero)
+    rule.translatesAutoresizingMaskIntoConstraints = false
+    let box = NSView()
+    box.translatesAutoresizingMaskIntoConstraints = false
+    box.addSubview(rule)
+    NSLayoutConstraint.activate([
+      rule.widthAnchor.constraint(equalToConstant: 1),
+      rule.heightAnchor.constraint(equalToConstant: 18),
+      box.widthAnchor.constraint(equalToConstant: 1),
+      box.heightAnchor.constraint(equalToConstant: 28),
+      rule.centerXAnchor.constraint(equalTo: box.centerXAnchor),
+      rule.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+    ])
+    box.setContentHuggingPriority(.required, for: .horizontal)
+    box.setContentCompressionResistancePriority(.required, for: .horizontal)
+    return box
   }
 
   private func swatch(for tint: BarTint) -> TintSwatch {
@@ -264,14 +317,16 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
   private let licenseStatus = NSTextField(labelWithString: "Not active")
   private var licenseDot: SettingsDot?
   private var licensePitch: NSTextField?
-  private let buyButton = NSButton(title: "Unlock the ramp", target: nil, action: nil)
-  private var buySection: NSView?
+  private let buyButton = NSButton(title: "Buy", target: nil, action: nil)
+  private var licenseCheckout: NSTextField?
   private let addMacButton = NSButton(title: "Add a Mac", target: nil, action: nil)
   private let redeemButton = NSButton(title: "Add this Mac", target: nil, action: nil)
   private let seatCode = NSTextField(labelWithString: "")
   private let seatField = NSTextField(string: "")
   private var addSection: NSView?
   private var redeemSection: NSView?
+  // Same width as the Settings cards, centered in the License page.
+  private let licenseCardWidth: CGFloat = 480
   private let updateAuto = NSButton(checkboxWithTitle: "Automatically Check For Updates", target: nil, action: nil)
   private let updateLast = NSTextField(labelWithString: "Last check: Never")
   private let updateStatus = NSTextField(labelWithString: "Not checked yet.")
@@ -284,6 +339,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
   private var keyMonitor: Any?
   // Checkout in flight. Refresh keeps "Waiting for checkout…" while unlicensed.
   private var licenseHeld: LicenseLine?
+  // Setting the Full at picker to the ramp's minute must not save it.
+  private var refreshing = false
 
   func show(facade: MenuFacade?, onIntent: @escaping (MenuIntent) -> Void) {
     self.facade = facade
@@ -300,6 +357,8 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
   func refresh(_ snapshot: MenuSnapshot) {
     guard window != nil else { return }
+    refreshing = true
+    defer { refreshing = false }
     loginSwitch.state = loginOn() ? .on : .off
     warmthSwitch.state = (facade?.showWarmthInBar ?? menuBarWarmthShown()) ? .on : .off
     cycleSwitch.state = hourCycleIs24() ? .on : .off
@@ -312,7 +371,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     if let item = schedulePopup.menu?.item(withTag: snapshot.schedule.rawValue) {
       schedulePopup.select(item)
     }
-    hoursLabel.stringValue = facade?.scheduleHours() ?? "—"
+    hoursLabel.stringValue = scheduleHoursText(snapshot.schedule, hours: snapshot.customHours)
 
     let paid = snapshot.rampLicensed
     maxSlider.isEnabled = paid
@@ -423,12 +482,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
         row("Hours", caption: "Set in System Settings › Displays › Night Shift.", control: hoursControl(), verticalPadding: 18),
       ]),
       section("Evening Ramp", accessory: ProBadge(frame: .zero), rows: [
-        row("Max", captionView: maxCaption, control: maxLine, below: true),
-        row("Full at", captionView: fullCaption, control: fullControl()),
-      ], footer: "Climbs to Max over two hours, then holds."),
+        maxRow(maxLine),
+        row("Full at", captionView: fullCaption, control: fullPicker),
+      ], footer: "Glides to Max throughout the day and reaches it at the time you set."),
       keyboardSection(),
     ])
-    pageViews[.license] = scroll(sections: licenseSections())
     pageViews[.about] = aboutPage()
   }
 
@@ -461,9 +519,12 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     unlockButton.target = self
     unlockButton.action = #selector(showLicensePage(_:))
     unlockButton.bezelStyle = .rounded
+    unlockButton.setContentHuggingPriority(.required, for: .horizontal)
+    unlockButton.setContentCompressionResistancePriority(.required, for: .horizontal)
     buyButton.target = self
     buyButton.action = #selector(buy(_:))
     buyButton.bezelStyle = .rounded
+    buyButton.controlSize = .large
     addMacButton.target = self
     addMacButton.action = #selector(addMac(_:))
     addMacButton.bezelStyle = .rounded
@@ -589,11 +650,12 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
   }
 
   @objc private func fullAtChanged(_ sender: NSDatePicker) {
+    guard !refreshing else { return }
     onIntent?(.setFullAt(minute(of: sender.dateValue)))
   }
 
   @objc private func showLicensePage(_ sender: NSButton) {
-    show(page: .license)
+    show(page: .about)
   }
 
   @objc private func openNotifications(_ sender: NSButton) {
@@ -788,10 +850,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     )
     applyLicenseLine(line)
     licensePitch?.isHidden = snapshot.rampLicensed
-    buySection?.isHidden = snapshot.rampLicensed && !soon
-    buyButton.title = soon ? "Renew…" : "Buy…"
-    addSection?.isHidden = !snapshot.rampLicensed
-    redeemSection?.isHidden = snapshot.rampLicensed
+    let showBuy = !snapshot.rampLicensed || soon
+    buyButton.isHidden = !showBuy
+    licenseCheckout?.isHidden = !showBuy
+    buyButton.title = soon ? "Renew" : "Buy"
+    let macs = otherMacsShown(licensed: snapshot.rampLicensed)
+    addSection?.isHidden = !macs.addAnother
+    redeemSection?.isHidden = !macs.redeemHere
     if !snapshot.rampLicensed {
       seatCode.isHidden = true
       seatCode.stringValue = ""
@@ -827,11 +892,48 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     return line
   }
 
-  private func fullControl() -> NSView {
-    let line = NSStackView(views: [unlockButton, fullPicker])
-    line.orientation = .horizontal
+  // Unlock sits at the top right of the card, beside Max. The slider stays full width below.
+  private func maxRow(_ slider: NSView) -> NSView {
+    let name = NSTextField(labelWithString: "Max")
+    name.font = .systemFont(ofSize: NSFont.systemFontSize)
+    name.setContentHuggingPriority(.required, for: .horizontal)
+    maxCaption.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    maxCaption.textColor = .secondaryLabelColor
+    maxCaption.preferredMaxLayoutWidth = 300
+    let words = NSStackView(views: [name, maxCaption])
+    words.orientation = .vertical
+    words.alignment = .leading
+    words.spacing = 2
+    words.setContentHuggingPriority(.required, for: .horizontal)
+    let spacer = NSView()
+    spacer.translatesAutoresizingMaskIntoConstraints = false
+    spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+    spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    let head = NSStackView(views: [words, spacer, unlockButton])
+    head.orientation = .horizontal
+    head.alignment = .centerY
+    head.spacing = 12
+    hug(slider)
+    slider.setAccessibilityLabel("Max")
+    let line = NSStackView(views: [head, slider])
+    line.orientation = .vertical
+    line.alignment = .leading
     line.spacing = 8
-    return line
+    line.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+    line.translatesAutoresizingMaskIntoConstraints = false
+    head.widthAnchor.constraint(equalToConstant: 460).isActive = true
+    slider.widthAnchor.constraint(equalTo: head.widthAnchor).isActive = true
+    let row = NSView()
+    row.translatesAutoresizingMaskIntoConstraints = false
+    row.addSubview(line)
+    NSLayoutConstraint.activate([
+      line.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+      line.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+      line.topAnchor.constraint(equalTo: row.topAnchor),
+      line.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+      row.widthAnchor.constraint(equalToConstant: 480),
+    ])
+    return row
   }
 
   private func keyboardSection() -> NSView {
@@ -870,7 +972,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
   private func licenseSections() -> [NSView] {
     let name = NSTextField(labelWithString: "Nightshift Pro")
-    name.font = .systemFont(ofSize: 17, weight: .semibold)
+    name.font = .systemFont(ofSize: 22, weight: .semibold)
     let licenseDot = SettingsDot(frame: NSRect(x: 0, y: 0, width: 8, height: 8))
     licenseDot.translatesAutoresizingMaskIntoConstraints = false
     licenseDot.widthAnchor.constraint(equalToConstant: 8).isActive = true
@@ -881,72 +983,81 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     state.orientation = .horizontal
     state.alignment = .centerY
     state.spacing = 6
-    let titles = NSStackView(views: [name, state])
-    titles.orientation = .vertical
-    titles.alignment = .centerX
-    titles.spacing = 4
-    let icon = NSImageView(image: settingsTile(size: 64))
+    let icon = NSImageView(image: settingsTile(size: 96))
     icon.translatesAutoresizingMaskIntoConstraints = false
     icon.imageScaling = .scaleNone
     NSLayoutConstraint.activate([
-      icon.widthAnchor.constraint(equalToConstant: 64),
-      icon.heightAnchor.constraint(equalToConstant: 64),
+      icon.widthAnchor.constraint(equalToConstant: 96),
+      icon.heightAnchor.constraint(equalToConstant: 96),
     ])
-    let hero = NSStackView(views: [icon, titles])
-    hero.orientation = .horizontal
-    hero.alignment = .centerY
-    hero.spacing = 12
-    hero.setContentHuggingPriority(.required, for: .horizontal)
-    hero.setContentCompressionResistancePriority(.required, for: .horizontal)
+    buyButton.setContentHuggingPriority(.required, for: .horizontal)
+    buyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let textWidth = licenseCardWidth - 48 - 96 - 16
     let about = SettingsFormCaption(wrappingLabelWithString: "Unlock your evening ramp today")
-    about.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    about.font = .systemFont(ofSize: NSFont.systemFontSize)
     about.textColor = .secondaryLabelColor
-    about.alignment = .center
-    about.preferredMaxLayoutWidth = 420
+    about.alignment = .left
+    about.preferredMaxLayoutWidth = textWidth
+    about.widthAnchor.constraint(equalToConstant: textWidth).isActive = true
     licensePitch = about
-    let column = NSStackView(views: [hero, about])
+    let checkout = NSTextField(labelWithString: "Opens Stripe checkout in your browser.")
+    checkout.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    checkout.textColor = .secondaryLabelColor
+    checkout.alignment = .left
+    licenseCheckout = checkout
+    let summary = aboutFinePrint("""
+      Change your Night Shift intensity from the menu bar or the command line. \
+      Set a max intensity value that ramps up to your warmth intensity climax in Pro.
+      """)
+    summary.alignment = .left
+    summary.preferredMaxLayoutWidth = textWidth
+    summary.widthAnchor.constraint(equalToConstant: textWidth).isActive = true
+    let tail = aboutTail()
+    let copy = NSStackView(views: [name, about, state, summary, buyButton, checkout, tail.report, tail.legal, tail.meta])
+    copy.orientation = .vertical
+    copy.alignment = .leading
+    copy.spacing = 6
+    copy.setCustomSpacing(4, after: name)
+    copy.setCustomSpacing(10, after: summary)
+    copy.setCustomSpacing(4, after: buyButton)
+    copy.setCustomSpacing(16, after: checkout)
+    copy.setCustomSpacing(16, after: tail.legal)
+    copy.widthAnchor.constraint(equalToConstant: textWidth).isActive = true
+    let identity = NSStackView(views: [icon, copy])
+    identity.orientation = .horizontal
+    identity.alignment = .top
+    identity.spacing = 16
+    identity.widthAnchor.constraint(equalToConstant: licenseCardWidth - 48).isActive = true
+    let column = NSStackView(views: [identity])
     column.orientation = .vertical
-    column.alignment = .centerX
-    column.spacing = 8
-    column.edgeInsets = NSEdgeInsets(top: 16, left: 0, bottom: 16, right: 0)
-    column.translatesAutoresizingMaskIntoConstraints = false
-    let heroBox = NSView()
-    heroBox.translatesAutoresizingMaskIntoConstraints = false
-    heroBox.addSubview(column)
-    NSLayoutConstraint.activate([
-      heroBox.widthAnchor.constraint(equalToConstant: 480),
-      column.topAnchor.constraint(equalTo: heroBox.topAnchor),
-      column.leadingAnchor.constraint(equalTo: heroBox.leadingAnchor),
-      column.trailingAnchor.constraint(equalTo: heroBox.trailingAnchor),
-      column.bottomAnchor.constraint(equalTo: heroBox.bottomAnchor),
-      about.widthAnchor.constraint(equalToConstant: 420),
-    ])
-    heroBox.setContentHuggingPriority(.required, for: .horizontal)
-    heroBox.setContentCompressionResistancePriority(.required, for: .horizontal)
-    let top = section(nil, rows: [heroBox])
-    top.setContentHuggingPriority(.required, for: .horizontal)
-    top.setContentCompressionResistancePriority(.required, for: .horizontal)
-    top.widthAnchor.constraint(equalToConstant: 480).isActive = true
-    let purchase = section("Purchase", rows: [proPurchaseRow()])
-    buySection = purchase
+    column.alignment = .leading
+    column.edgeInsets = NSEdgeInsets(top: 8, left: 24, bottom: 8, right: 24)
+    column.widthAnchor.constraint(equalToConstant: licenseCardWidth).isActive = true
+    column.setContentHuggingPriority(.required, for: .horizontal)
+    column.setContentCompressionResistancePriority(.required, for: .horizontal)
+    let top = column
     seatCode.isHidden = true
     let addControls = NSStackView(views: [addMacButton, seatCode])
     addControls.orientation = .vertical
     addControls.alignment = .trailing
     addControls.spacing = 6
-    let add = row("Another Mac", caption: "A code for the other Mac. It lasts 15 minutes.", control: addControls)
+    let add = row("Another Mac", caption: "A code for the other Mac. It lasts 15 minutes.", control: addControls, width: licenseCardWidth)
     let redeemLine = NSStackView(views: [seatField, redeemButton])
     redeemLine.orientation = .horizontal
     redeemLine.alignment = .centerY
     redeemLine.spacing = 8
-    let redeem = row("This Mac", caption: nil, control: redeemLine)
-    let adding = section("Other Macs", rows: [add], footer: "One purchase covers 3 Macs.")
-    let joining = section("Other Macs", rows: [redeem], footer: "One purchase covers 3 Macs.")
+    let redeem = row("This Mac", caption: nil, control: redeemLine, width: licenseCardWidth)
+    let adding = section("Other Macs", rows: [add], footer: "One purchase covers 3 Macs.", width: licenseCardWidth)
+    let joining = section("Other Macs", rows: [redeem], footer: "One purchase covers 3 Macs.", width: licenseCardWidth)
     addSection = adding
     redeemSection = joining
+    for card in [adding, joining] {
+      card.setContentHuggingPriority(.required, for: .horizontal)
+      card.setContentCompressionResistancePriority(.required, for: .horizontal)
+      card.widthAnchor.constraint(equalToConstant: licenseCardWidth).isActive = true
+    }
     return [
       top,
-      purchase,
       adding,
       joining,
     ]
@@ -1011,101 +1122,32 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     }
   }
 
-  private func proPurchaseRow() -> NSView {
-    let name = NSTextField(labelWithString: "Nightshift Pro")
-    name.font = .systemFont(ofSize: NSFont.systemFontSize)
-    name.translatesAutoresizingMaskIntoConstraints = false
-    let note = NSTextField(wrappingLabelWithString: "Opens checkout in your browser.")
-    note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-    note.textColor = .secondaryLabelColor
-    note.alignment = .right
-    note.preferredMaxLayoutWidth = 260
-    note.translatesAutoresizingMaskIntoConstraints = false
-    buyButton.translatesAutoresizingMaskIntoConstraints = false
-    let row = NSView()
-    row.translatesAutoresizingMaskIntoConstraints = false
-    row.addSubview(name)
-    row.addSubview(buyButton)
-    row.addSubview(note)
-    NSLayoutConstraint.activate([
-      row.widthAnchor.constraint(equalToConstant: 480),
-      name.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
-      name.centerYAnchor.constraint(equalTo: buyButton.centerYAnchor),
-      buyButton.topAnchor.constraint(equalTo: row.topAnchor, constant: 18),
-      buyButton.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
-      buyButton.leadingAnchor.constraint(greaterThanOrEqualTo: name.trailingAnchor, constant: 16),
-      note.topAnchor.constraint(equalTo: buyButton.bottomAnchor, constant: 6),
-      note.trailingAnchor.constraint(equalTo: buyButton.trailingAnchor),
-      note.widthAnchor.constraint(equalToConstant: 260),
-      note.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -18),
-    ])
-    return row
-  }
-
-  private func aboutSections() -> [NSView] {
-    let icon = NSImageView(image: settingsTile(size: 144))
-    icon.imageScaling = .scaleNone
-    icon.translatesAutoresizingMaskIntoConstraints = false
-    NSLayoutConstraint.activate([
-      icon.widthAnchor.constraint(equalToConstant: 144),
-      icon.heightAnchor.constraint(equalToConstant: 144),
-    ])
-    let name = NSTextField(labelWithString: "Nightshift")
-    name.font = .systemFont(ofSize: 15, weight: .semibold)
-    let info = Bundle.main.infoDictionary
-    let version = info?["CFBundleShortVersionString"] as? String
-    let build = info?["CFBundleVersion"] as? String
-    let versionText: String
-    if let version, let build {
-      versionText = "Version \(version) (\(build))"
-    } else if let version {
-      versionText = "Version \(version)"
-    } else {
-      versionText = "Development build"
-    }
-    let versionLabel = NSTextField(labelWithString: versionText)
-    versionLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-    versionLabel.textColor = .secondaryLabelColor
-    versionLabel.isSelectable = true
-    let variant = variantRow()
-    let words = NSStackView(views: [
-      name,
-      versionLabel,
-      variant,
-      aboutLink("Acknowledgements", "https://freechie.github.io/nightshift/acknowledgements.html"),
-      aboutLink("Privacy Policy", "https://freechie.github.io/nightshift/privacy.html"),
-      aboutLink("Terms of Service", "https://freechie.github.io/nightshift/terms.html"),
-    ])
+  private func aboutTail() -> (report: NSView, legal: NSView, meta: NSView) {
+    let acknowledgements = aboutLink("Acknowledgements", "https://freechie.github.io/nightshift/acknowledgements.html")
+    let privacy = aboutLink("Privacy Policy", "https://freechie.github.io/nightshift/privacy.html")
+    let terms = aboutLink("Terms of Service", "https://freechie.github.io/nightshift/terms.html")
+    let words = NSStackView(views: [acknowledgements, privacy, terms])
     words.orientation = .vertical
     words.alignment = .leading
     words.spacing = 2
-    words.setCustomSpacing(8, after: variant)
-    let hero = NSStackView(views: [icon, words])
-    hero.orientation = .horizontal
-    hero.alignment = .centerY
-    hero.spacing = 18
-    hero.setContentHuggingPriority(.required, for: .horizontal)
     let report = push("Report an Issue…", #selector(openLink(_:)), "Report an Issue")
     report.identifier = NSUserInterfaceItemIdentifier("https://github.com/freechie/nightshift/issues")
     let legal = NSStackView(views: [
-      aboutFinePrint("Copyright 2026 John."),
+      aboutFinePrint("Copyright 2026 John Richard Molina."),
       aboutFinePrint("Licensed under the Apache License 2.0."),
-      aboutFinePrint("Nightshift is a trademark of John."),
+      aboutFinePrint("Nightshift is a trademark of John Richard Molina."),
     ])
     legal.orientation = .vertical
-    legal.alignment = .centerX
+    legal.alignment = .leading
     legal.spacing = 2
-    let column = NSStackView(views: [hero, report, legal])
-    column.orientation = .vertical
-    column.alignment = .centerX
-    column.spacing = 16
-    column.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 4, right: 0)
-    column.setContentHuggingPriority(.required, for: .horizontal)
-    return [column]
+    for case let line as NSTextField in legal.arrangedSubviews {
+      line.alignment = .left
+    }
+    return (report, legal, words)
   }
 
   private func aboutPage() -> NSView {
-    let body = scroll(sections: aboutSections())
+    let body = scroll(sections: licenseSections())
     let footer = updateFooter()
     let page = NSView()
     body.translatesAutoresizingMaskIntoConstraints = false
@@ -1133,14 +1175,13 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     content.translatesAutoresizingMaskIntoConstraints = false
     footer.addSubview(rule)
     footer.addSubview(content)
-    let inset: CGFloat = 20
     NSLayoutConstraint.activate([
       rule.topAnchor.constraint(equalTo: footer.topAnchor),
-      rule.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: inset),
-      rule.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -inset),
+      rule.centerXAnchor.constraint(equalTo: footer.centerXAnchor),
+      rule.widthAnchor.constraint(equalToConstant: licenseCardWidth),
       content.topAnchor.constraint(equalTo: rule.bottomAnchor, constant: 14),
-      content.leadingAnchor.constraint(equalTo: rule.leadingAnchor),
-      content.trailingAnchor.constraint(equalTo: rule.trailingAnchor),
+      content.centerXAnchor.constraint(equalTo: footer.centerXAnchor),
+      content.widthAnchor.constraint(equalToConstant: licenseCardWidth - 48),
       content.bottomAnchor.constraint(equalTo: footer.bottomAnchor, constant: -18),
     ])
     return footer
@@ -1160,8 +1201,10 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     let info = NSButton()
     info.bezelStyle = .helpButton
     info.title = ""
-    info.toolTip = "GitHub releases."
-    info.setAccessibilityLabel("About stable versions")
+    info.target = self
+    info.action = #selector(showVariantInfo(_:))
+    info.toolTip = "Version and variant"
+    info.setAccessibilityLabel("Version and variant")
     let channelRow = NSStackView(views: [channelLabel, channel, info])
     channelRow.orientation = .horizontal
     channelRow.alignment = .centerY
@@ -1250,8 +1293,16 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     } else {
       updateLast.stringValue = "Last check: Never"
     }
-    let saved = UserDefaults.standard.string(forKey: Self.updateMessageKey)
-    updateStanding = saved.map { .notice($0) } ?? .notCheckedYet
+    if let saved = UserDefaults.standard.string(forKey: Self.updateMessageKey),
+      let trusted = trustedUpdateNotice(saved)
+    {
+      updateStanding = .notice(trusted)
+    } else {
+      if UserDefaults.standard.object(forKey: Self.updateMessageKey) != nil {
+        UserDefaults.standard.removeObject(forKey: Self.updateMessageKey)
+      }
+      updateStanding = .notCheckedYet
+    }
     applyUpdateLine(updateStanding)
   }
 
@@ -1282,9 +1333,11 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     var request = URLRequest(url: url)
     request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
     request.timeoutInterval = 20
+    let session = URLSession(configuration: .ephemeral, delegate: UpdateFetch(), delegateQueue: nil)
+    defer { session.finishTasksAndInvalidate() }
     do {
-      let (data, response) = try await URLSession.shared.data(for: request)
-      guard let http = response as? HTTPURLResponse else { return nil }
+      let (data, response) = try await session.data(for: request)
+      guard let http = response as? HTTPURLResponse, http.url?.host == "api.github.com" else { return nil }
       if http.statusCode == 404 { return "No release published." }
       guard http.statusCode == 200 else { return nil }
       struct Release: Decodable {
@@ -1300,26 +1353,17 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     }
   }
 
-  private func variantRow() -> NSView {
-    let label = NSTextField(labelWithString: "Standalone variant")
-    label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-    label.textColor = .secondaryLabelColor
-    let info = NSButton()
-    info.isBordered = false
-    info.setButtonType(.momentaryChange)
-    info.image = NSImage(systemSymbolName: "info.circle", accessibilityDescription: "About this variant")?
-      .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 12, weight: .regular))
-    info.imageScaling = .scaleProportionallyDown
-    info.contentTintColor = .secondaryLabelColor
-    info.target = self
-    info.action = #selector(showVariantInfo(_:))
-    info.toolTip = "About this variant"
-    info.setAccessibilityLabel("About this variant")
-    let row = NSStackView(views: [label, info])
-    row.orientation = .horizontal
-    row.alignment = .centerY
-    row.spacing = 4
-    return row
+  private func appVersionText() -> String {
+    let info = Bundle.main.infoDictionary
+    let version = info?["CFBundleShortVersionString"] as? String
+    let build = info?["CFBundleVersion"] as? String
+    if let version, let build {
+      return "Version \(version) (\(build))"
+    }
+    if let version {
+      return "Version \(version)"
+    }
+    return "Development build"
   }
 
   @objc private func showVariantInfo(_ sender: NSButton) {
@@ -1339,26 +1383,28 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
   }
 
   private func variantInfoView() -> NSView {
-    let message = "This is the standalone Nightshift build. Mac App Store and open source builds are not available yet."
-    let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    let version = NSTextField(labelWithString: appVersionText())
+    version.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
+    version.isSelectable = true
+    let kind = NSTextField(labelWithString: "Standalone variant")
+    kind.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+    kind.textColor = .secondaryLabelColor
+    let message = "This is the standalone Nightshift build. Open source builds are not available yet."
     let text = NSTextField(wrappingLabelWithString: message)
-    text.font = font
+    text.font = .systemFont(ofSize: NSFont.systemFontSize)
     text.preferredMaxLayoutWidth = 252
-    let measured = NSAttributedString(string: message, attributes: [.font: font]).boundingRect(
-      with: NSSize(width: 252, height: 400),
-      options: [.usesLineFragmentOrigin, .usesFontLeading]
-    )
-    let textHeight = ceil(measured.height) + 2
-    let more = push("More Info…", #selector(aboutNowhere(_:)), "More Info")
-    more.sizeToFit()
-    let buttonHeight = max(more.frame.height, 24)
-    let height = 14 + textHeight + 12 + buttonHeight + 14
-    let box = NSView(frame: NSRect(x: 0, y: 0, width: 280, height: height))
-    text.frame = NSRect(x: 14, y: height - 14 - textHeight, width: 252, height: textHeight)
-    more.frame = NSRect(x: 14, y: 14, width: more.frame.width, height: buttonHeight)
-    box.addSubview(text)
-    box.addSubview(more)
-    return box
+    let stack = NSStackView(views: [version, kind, text])
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 4
+    stack.setCustomSpacing(8, after: kind)
+    stack.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+    let width: CGFloat = 280
+    stack.frame = NSRect(x: 0, y: 0, width: width, height: 160)
+    stack.layoutSubtreeIfNeeded()
+    let height = max(stack.fittingSize.height, 96)
+    stack.frame = NSRect(x: 0, y: 0, width: width, height: height)
+    return stack
   }
 
   private func aboutLink(_ title: String, _ url: String) -> NSButton {
@@ -1376,8 +1422,6 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     button.setAccessibilityLabel(title)
     return button
   }
-
-  @objc private func aboutNowhere(_ sender: NSButton) {}
 
   private func aboutFinePrint(_ text: String) -> NSTextField {
     let label = NSTextField(wrappingLabelWithString: text)
@@ -1420,7 +1464,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     return scroll
   }
 
-  private func section(_ title: String?, accessory: NSView? = nil, rows: [NSView], footer: String? = nil) -> NSView {
+  private func section(_ title: String?, accessory: NSView? = nil, rows: [NSView], footer: String? = nil, width: CGFloat = 480) -> NSView {
     var parts: [NSView] = []
     var header: NSView?
     if let title {
@@ -1438,12 +1482,12 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       parts.append(head)
       header = head
     }
-    parts.append(group(rows))
+    parts.append(group(rows, width: width))
     if let footer {
       let foot = NSTextField(wrappingLabelWithString: footer)
       foot.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
       foot.textColor = .secondaryLabelColor
-      foot.preferredMaxLayoutWidth = 480
+      foot.preferredMaxLayoutWidth = width
       let footBox = NSStackView(views: [foot])
       parts.append(footBox)
     }
@@ -1457,14 +1501,14 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
     return stack
   }
 
-  private func group(_ rows: [NSView]) -> NSView {
+  private func group(_ rows: [NSView], width: CGFloat = 480) -> NSView {
     var parts: [NSView] = []
     let scale = NSScreen.main?.backingScaleFactor ?? 2
     for row in rows {
       if !parts.isEmpty {
         let line = MenuHairline(frame: .zero)
         line.translatesAutoresizingMaskIntoConstraints = false
-        line.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        line.widthAnchor.constraint(equalToConstant: width - 20).isActive = true
         line.heightAnchor.constraint(equalToConstant: 1 / max(scale, 1)).isActive = true
         parts.append(line)
       }
@@ -1484,18 +1528,18 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
       stack.topAnchor.constraint(equalTo: box.topAnchor),
       stack.bottomAnchor.constraint(equalTo: box.bottomAnchor),
-      box.widthAnchor.constraint(equalToConstant: 480),
+      box.widthAnchor.constraint(equalToConstant: width),
     ])
     return box
   }
 
-  private func row(_ title: String, caption: String?, control: NSView?, below: Bool = false, verticalPadding: CGFloat = 10) -> NSView {
+  private func row(_ title: String, caption: String?, control: NSView?, below: Bool = false, verticalPadding: CGFloat = 10, width: CGFloat = 480) -> NSView {
     let captionField = SettingsFormCaption(wrappingLabelWithString: caption ?? "")
     captionField.isHidden = caption == nil
-    return row(title, captionView: captionField, control: control, below: below, verticalPadding: verticalPadding)
+    return row(title, captionView: captionField, control: control, below: below, verticalPadding: verticalPadding, width: width)
   }
 
-  private func row(_ title: String, captionView: NSTextField, control: NSView?, below: Bool = false, verticalPadding: CGFloat = 10) -> NSView {
+  private func row(_ title: String, captionView: NSTextField, control: NSView?, below: Bool = false, verticalPadding: CGFloat = 10, width: CGFloat = 480) -> NSView {
     let name = NSTextField(labelWithString: title)
     name.font = .systemFont(ofSize: NSFont.systemFontSize)
     name.lineBreakMode = .byTruncatingTail
@@ -1516,9 +1560,9 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       captionView.widthAnchor.constraint(equalTo: words.widthAnchor).isActive = true
     }
     let controlWidth = below || control == nil ? 0 : (control?.fittingSize.width ?? 0) + 12
-    captionView.preferredMaxLayoutWidth = 480 - 20 - controlWidth
+    captionView.preferredMaxLayoutWidth = width - 20 - controlWidth
     if below {
-      words.widthAnchor.constraint(equalToConstant: 460).isActive = true
+      words.widthAnchor.constraint(equalToConstant: width - 20).isActive = true
     }
     var parts: [NSView] = [words]
     if let control {
@@ -1549,7 +1593,7 @@ final class SettingsController: NSObject, NSWindowDelegate, NSToolbarDelegate {
       line.trailingAnchor.constraint(equalTo: row.trailingAnchor),
       line.topAnchor.constraint(equalTo: row.topAnchor),
       line.bottomAnchor.constraint(equalTo: row.bottomAnchor),
-      row.widthAnchor.constraint(equalToConstant: 480),
+      row.widthAnchor.constraint(equalToConstant: width),
       row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
     ])
     return row

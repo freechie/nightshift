@@ -50,9 +50,9 @@ final class NightShiftClient: WarmthSource {
       changeDarkMode: { nsSwiftSetDarkMode($0) },
       trueTone: { self.readTrueTone() },
       changeTrueTone: { nsSwiftSetTrueTone($0) },
-      hours: { self.scheduleHoursText() },
       customWindow: { self.readCustomWindow() },
-      changeCustomWindow: { self.writeCustomWindow(from: $0, to: $1) }
+      changeCustomWindow: { self.writeCustomWindow(from: $0, to: $1) },
+      screen: { self.readScreen() }
     )
   }
 
@@ -61,31 +61,60 @@ final class NightShiftClient: WarmthSource {
   private func readCustomWindow() -> CustomHours? {
     var status = BLStatus()
     guard readStatus(client, &status) else { return nil }
-    return CustomHours(
+    return hours(in: status)
+  }
+
+  // Snapshot path. One status read covers warmth, schedule, custom hours, and Full at.
+  private func readScreen() -> NightShiftScreen {
+    var status = BLStatus()
+    let read = readStatus(client, &status)
+    var stored = 0
+    let strength = readStrength(client, &stored) ? stored : nil
+    guard read else {
+      return NightShiftScreen(
+        warmth: reading(strength: strength, enabled: nil),
+        schedule: .off,
+        customHours: nil,
+        status: nil
+      )
+    }
+    liveOn = status.enabled.boolValue
+    let enabled = status.enabled.boolValue
+    let customHours = hours(in: status)
+    guard let mode = ScheduleMode(rawValue: Int(status.mode)) else {
+      return NightShiftScreen(
+        warmth: reading(strength: strength, enabled: enabled),
+        schedule: .off,
+        customHours: customHours,
+        status: nil
+      )
+    }
+    return NightShiftScreen(
+      warmth: reading(strength: strength, enabled: enabled),
+      schedule: mode,
+      customHours: customHours,
+      status: nightShiftStatus(mode: mode, enabled: enabled, hours: customHours)
+    )
+  }
+
+  private func hours(in status: BLStatus) -> CustomHours? {
+    CustomHours(
       from: Int(status.schedule.from.hour) * 60 + Int(status.schedule.from.minute),
       to: Int(status.schedule.to.hour) * 60 + Int(status.schedule.to.minute)
     )
   }
 
+  private func nightShiftStatus(mode: ScheduleMode, enabled: Bool, hours: CustomHours?) -> NightShiftStatus {
+    var window: ScheduleWindow?
+    if mode == .custom, let hours, let start = Minute(hours.from), let end = Minute(hours.to) {
+      window = ScheduleWindow(start: start, end: end)
+    }
+    return NightShiftStatus(mode: mode, window: window, enabled: enabled)
+  }
+
   private func writeCustomWindow(from: Int, to: Int) -> Bool {
     guard CustomHours(from: from, to: to) != nil else { return false }
     return nsSwiftSetSchedule(client, Int32(from), Int32(to))
-  }
-
-  func scheduleHoursText() -> String {
-    var status = BLStatus()
-    guard readStatus(client, &status), let mode = ScheduleMode(rawValue: Int(status.mode)) else {
-      return "—"
-    }
-    if mode == .custom {
-      let from = Int(status.schedule.from.hour) * 60 + Int(status.schedule.from.minute)
-      let to = Int(status.schedule.to.hour) * 60 + Int(status.schedule.to.minute)
-      return "\(clockString(Int32(from)) ?? "") – \(clockString(Int32(to)) ?? "")"
-    }
-    if mode == .sunsetToSunrise {
-      return "Sunset – Sunrise"
-    }
-    return "—"
   }
 
   private func readScheduleMode() -> ScheduleMode {
@@ -116,14 +145,7 @@ extension NightShiftClient: RampHardware {
     }
     let enabled = status.enabled.boolValue
     liveOn = enabled
-    var window: ScheduleWindow?
-    if mode == .custom,
-      let start = Minute(Int(status.schedule.from.hour) * 60 + Int(status.schedule.from.minute)),
-      let end = Minute(Int(status.schedule.to.hour) * 60 + Int(status.schedule.to.minute))
-    {
-      window = ScheduleWindow(start: start, end: end)
-    }
-    return NightShiftStatus(mode: mode, window: window, enabled: enabled)
+    return nightShiftStatus(mode: mode, enabled: enabled, hours: hours(in: status))
   }
 
   func strength() -> Int? {

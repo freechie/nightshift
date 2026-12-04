@@ -44,6 +44,25 @@ struct CustomHours: Equatable {
   }
 }
 
+// One Night Shift status read, plus the strength read that goes with it.
+// The menu, the hours line, and Full at share it.
+struct NightShiftScreen: Equatable {
+  var warmth: WarmthReading
+  var schedule: ScheduleMode
+  var customHours: CustomHours?
+  var status: NightShiftStatus?
+}
+
+func scheduleHoursText(_ mode: ScheduleMode, hours: CustomHours?) -> String {
+  if mode == .custom, let hours {
+    return "\(clockString(Int32(hours.from)) ?? "") – \(clockString(Int32(hours.to)) ?? "")"
+  }
+  if mode == .sunsetToSunrise {
+    return "Sunset – Sunrise"
+  }
+  return "—"
+}
+
 struct MenuSnapshot: Equatable {
   var warmth: WarmthReading
   var schedule: ScheduleMode
@@ -267,6 +286,18 @@ enum LicenseLine: Equatable {
   case activeThrough(String)
   case ends(String)
   case notice(String, LicenseTone)
+}
+
+// Other Macs is only the licensed Mac adding a seat. A free Mac sees nothing.
+// A Mac that already holds the token does not enter a code on this page.
+// Hiding the field does not license the ramp.
+struct OtherMacsShown: Equatable {
+  var addAnother: Bool
+  var redeemHere: Bool
+}
+
+func otherMacsShown(licensed: Bool) -> OtherMacsShown {
+  OtherMacsShown(addAnother: licensed, redeemHere: false)
 }
 
 func licenseLineToShow(licensed: Bool, until: String?, renewingSoon: Bool, held: LicenseLine?) -> LicenseLine {
@@ -499,9 +530,10 @@ final class MenuFacade {
   private let changeDarkMode: @MainActor (Bool) -> Void
   private let trueTone: @MainActor () -> Bool?
   private let changeTrueTone: @MainActor (Bool) -> Bool
-  private let hours: @MainActor () -> String
   private let customWindow: @MainActor () -> CustomHours?
   private let changeCustomWindow: @MainActor (Int, Int) -> Bool
+  // One status read for the whole snapshot. Tests omit it and use the closures.
+  private let screen: (@MainActor () -> NightShiftScreen)?
 
   init(
     warmth: any WarmthSource,
@@ -513,10 +545,10 @@ final class MenuFacade {
     changeDarkMode: @escaping @MainActor (Bool) -> Void,
     trueTone: @escaping @MainActor () -> Bool?,
     changeTrueTone: @escaping @MainActor (Bool) -> Bool,
-    hours: @escaping @MainActor () -> String = { "—" },
     customWindow: @escaping @MainActor () -> CustomHours? = { nil },
     changeCustomWindow: @escaping @MainActor (Int, Int) -> Bool = { _, _ in false },
-    showWarmthInBar: Bool = true
+    showWarmthInBar: Bool = true,
+    screen: (@MainActor () -> NightShiftScreen)? = nil
   ) {
     self.warmth = warmth
     self.ramp = ramp
@@ -527,33 +559,45 @@ final class MenuFacade {
     self.changeDarkMode = changeDarkMode
     self.trueTone = trueTone
     self.changeTrueTone = changeTrueTone
-    self.hours = hours
     self.customWindow = customWindow
     self.changeCustomWindow = changeCustomWindow
     self.showWarmthInBar = showWarmthInBar
+    self.screen = screen
   }
 
-  func scheduleHours() -> String { hours() }
-
   func snapshot() -> MenuSnapshot {
-    MenuSnapshot(
-      warmth: warmth.read(),
-      schedule: schedule(),
-      customHours: customWindow(),
+    let seen = screen?()
+    let fullAt: Int?
+    if let seen {
+      fullAt = ramp.shownFullAt(status: seen.status, now: ramp.minuteNow())
+    } else {
+      fullAt = ramp.shownFullAt()
+    }
+    return MenuSnapshot(
+      warmth: seen?.warmth ?? warmth.read(),
+      schedule: seen?.schedule ?? schedule(),
+      customHours: seen?.customHours ?? customWindow(),
       darkModeOn: darkMode(),
       trueTone: trueTone(),
       rampLicensed: ramp.isLicensed,
       maxPercent: ramp.settings.max?.percent ?? 0,
-      fullAtMinute: ramp.settings.fullAtClock?.value,
+      fullAtMinute: fullAt,
       collapsed: files.readCollapsed(),
       showWarmthInBar: showWarmthInBar
     )
   }
 
-  // The 60s timer: one ramp step, then what the menu and bar should show.
-  func rampTick() -> MenuSnapshot {
+  // The 60s timer while the menu is open: one ramp step, then the menu.
+  func snapshotAfterTick() -> MenuSnapshot {
     ramp.tick()
     return snapshot()
+  }
+
+  // The 60s timer while the menu is closed. The bar needs the warmth after
+  // the step. menuWillOpen reads the rest.
+  func warmthAfterTick() -> WarmthReading {
+    ramp.tick()
+    return warmth.read()
   }
 
   // Live drag: no snapshot, so each tick costs only the strength write.
@@ -748,22 +792,89 @@ func updateNotice(local: String, remoteTag: String) -> String {
   return "You're up to date."
 }
 
-private func updateVersion(_ text: String) -> String {
+// A saved update line is shown only when this app would have written it.
+// A release tag is one to three numeric parts, so the GitHub name cannot
+// become the sentence in Settings.
+func trustedUpdateNotice(_ text: String) -> String? {
+  if text == "You're up to date." || text == "Couldn't check for updates."
+    || text == "No release published."
+  {
+    return text
+  }
+  let prefix = "Version "
+  let suffix = " is available."
+  guard text.hasPrefix(prefix), text.hasSuffix(suffix) else { return nil }
+  let version = String(text.dropFirst(prefix.count).dropLast(suffix.count))
+  guard updateVersion(version) == version else { return nil }
+  return text
+}
+
+// A release is 1 to 3 numbers, then an optional pre-release such as
+// alpha.1. The pre-release is letters and digits only, so a tag cannot
+// carry a second command into the Settings line.
+private struct ReleaseVersion {
+  var numbers: [Int]
+  var labels: [String]
+  var text: String
+}
+
+private func releaseVersion(_ text: String) -> ReleaseVersion? {
   var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+  guard !value.isEmpty else { return nil }
   if value.first == "v" || value.first == "V" {
     value.removeFirst()
   }
-  return value
+  let pieces = value.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
+  guard let core = pieces.first, (1...3).contains(core.split(separator: ".", omittingEmptySubsequences: false).count)
+  else { return nil }
+  var numbers: [Int] = []
+  for part in core.split(separator: ".", omittingEmptySubsequences: false) {
+    guard (1...4).contains(part.count), part.allSatisfy({ $0 >= "0" && $0 <= "9" }), let number = Int(part)
+    else { return nil }
+    numbers.append(number)
+  }
+  var labels: [String] = []
+  if pieces.count == 2 {
+    let parts = pieces[1].split(separator: ".", omittingEmptySubsequences: false)
+    guard (1...4).contains(parts.count) else { return nil }
+    for part in parts {
+      let safe = part.allSatisfy {
+        ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "z") || ($0 >= "A" && $0 <= "Z")
+      }
+      guard (1...20).contains(part.count), safe else { return nil }
+      labels.append(String(part))
+    }
+  }
+  let numbersText = numbers.map(String.init).joined(separator: ".")
+  let shown = labels.isEmpty ? numbersText : numbersText + "-" + labels.joined(separator: ".")
+  return ReleaseVersion(numbers: numbers, labels: labels, text: shown)
+}
+
+private func updateVersion(_ text: String) -> String {
+  releaseVersion(text)?.text ?? ""
 }
 
 private func updateVersionIsNewer(_ remote: String, than local: String) -> Bool {
-  let left = remote.split(separator: ".").map { Int($0) ?? 0 }
-  let right = local.split(separator: ".").map { Int($0) ?? 0 }
-  let count = max(left.count, right.count)
+  guard let newer = releaseVersion(remote), let here = releaseVersion(local) else { return false }
+  let count = max(newer.numbers.count, here.numbers.count)
   for index in 0..<count {
-    let newer = index < left.count ? left[index] : 0
-    let here = index < right.count ? right[index] : 0
-    if newer != here { return newer > here }
+    let left = index < newer.numbers.count ? newer.numbers[index] : 0
+    let right = index < here.numbers.count ? here.numbers[index] : 0
+    if left != right { return left > right }
+  }
+  if newer.labels.isEmpty { return !here.labels.isEmpty }
+  if here.labels.isEmpty { return false }
+  let labels = max(newer.labels.count, here.labels.count)
+  for index in 0..<labels {
+    if index >= newer.labels.count { return false }
+    if index >= here.labels.count { return true }
+    let left = newer.labels[index]
+    let right = here.labels[index]
+    if let leftNumber = Int(left), let rightNumber = Int(right) {
+      if leftNumber != rightNumber { return leftNumber > rightNumber }
+    } else if left != right {
+      return left > right
+    }
   }
   return false
 }

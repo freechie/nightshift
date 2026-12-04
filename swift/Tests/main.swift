@@ -50,8 +50,12 @@ final class FakeSource: WarmthSource, RampHardware {
     self.held = held
   }
 
+  var readCount = 0
+  var nightShiftCount = 0
+
   func read() -> WarmthReading {
-    held
+    readCount += 1
+    return held
   }
 
   func stage(_ warmth: Warmth) {
@@ -60,6 +64,7 @@ final class FakeSource: WarmthSource, RampHardware {
   }
 
   func nightShift() -> NightShiftStatus? {
+    nightShiftCount += 1
     let mode = controls?.schedule ?? .off
     let window = mode == .custom ? ScheduleWindow(start: Minute(9 * 60)!, end: Minute(12 * 60)!) : nil
     if case .on = held { return NightShiftStatus(mode: mode, window: window, enabled: true) }
@@ -359,6 +364,66 @@ func menuTests() {
   let reread = controls.facade(files: files, warmth: source).snapshot()
   check(reread.collapsed == [.appearance], "collapse is read back from the Swift folder")
   check(!reread.collapsed.contains(.ramp), "an open ramp is not listed")
+
+  let customHours = CustomHours(from: 22 * 60, to: 7 * 60)
+  check(scheduleHoursText(.off, hours: nil) == "—", "Off has no hours line")
+  check(scheduleHoursText(.sunsetToSunrise, hours: customHours) == "Sunset – Sunrise", "Sunset hours ignore the custom window")
+  check(scheduleHoursText(.custom, hours: nil) == "—", "Custom without a window has no hours line")
+  let customLine = scheduleHoursText(.custom, hours: customHours)
+  check(customLine != "—" && customLine.contains("–"), "Custom hours use the saved window")
+
+  var screenReads = 0
+  var scheduleReads = 0
+  var windowReads = 0
+  source.readCount = 0
+  source.nightShiftCount = 0
+  let once = MenuFacade(
+    warmth: source,
+    ramp: RampEngine(hardware: source, files: files, notify: { _ in }),
+    files: files,
+    schedule: {
+      scheduleReads += 1
+      return .off
+    },
+    changeSchedule: { _ in false },
+    darkMode: { false },
+    changeDarkMode: { _ in },
+    trueTone: { nil },
+    changeTrueTone: { _ in false },
+    customWindow: {
+      windowReads += 1
+      return nil
+    },
+    changeCustomWindow: { _, _ in false },
+    screen: {
+      screenReads += 1
+      return NightShiftScreen(
+        warmth: .on(Warmth(40)!),
+        schedule: .custom,
+        customHours: customHours,
+        status: NightShiftStatus(
+          mode: .custom,
+          window: ScheduleWindow(start: Minute(22 * 60)!, end: Minute(7 * 60)!),
+          enabled: true
+        )
+      )
+    }
+  )
+  let onceSnap = once.snapshot()
+  check(screenReads == 1, "a snapshot reads Night Shift once")
+  check(
+    scheduleReads == 0 && windowReads == 0 && source.readCount == 0 && source.nightShiftCount == 0,
+    "that read supplies schedule, hours, warmth, and Full at"
+  )
+  check(
+    onceSnap.warmth == WarmthReading.on(Warmth(40)!) && onceSnap.schedule == ScheduleMode.custom,
+    "the snapshot shows that read"
+  )
+  check(onceSnap.customHours == customHours, "custom hours come from that read")
+  check(onceSnap.fullAtMinute == 7 * 60, "Full at uses that read's window")
+  _ = once.warmthAfterTick()
+  check(screenReads == 1 && scheduleReads == 0 && windowReads == 0, "the closed-menu tick does not read the menu again")
+  check(source.readCount == 1, "the closed-menu tick reads warmth for the bar")
 }
 
 menuTests()
@@ -420,8 +485,10 @@ final class FakeHardware: RampHardware {
   var writeWorks = true
   var writes: [Int] = []
   var arms = 0
+  var nightShiftReads = 0
 
   func nightShift() -> NightShiftStatus? {
+    nightShiftReads += 1
     let window = mode == .custom ? ScheduleWindow(start: Minute(start)!, end: Minute(end)!) : nil
     return NightShiftStatus(mode: mode, window: window, enabled: enabled)
   }
@@ -461,6 +528,16 @@ func rampTests() {
   var notices: [RampNotice] = []
   let ramp = RampEngine(hardware: hw, files: files, notify: { notices.append($0) })
 
+  hw.nightShiftReads = 0
+  _ = ramp.statusWire()
+  check(hw.nightShiftReads == 1, "status reads Night Shift once")
+  let known = hw.nightShift()
+  let readsAfterKnown = hw.nightShiftReads
+  let fromKnown = ramp.shownFullAt(status: known, now: Minute(hw.now))
+  check(hw.nightShiftReads == readsAfterKnown, "Full at keeps the status it was given")
+  check(fromKnown == ramp.shownFullAt(), "Full at from that status matches a fresh read")
+  check(hw.nightShiftReads == readsAfterKnown + 1, "a fresh Full at reads Night Shift once")
+
   hw.enabled = false
   hw.current = 0
   hw.now = 20 * 60 + 57
@@ -476,25 +553,30 @@ func rampTests() {
 
   check(ramp.setMax(60) == .saved && files.readMax() == 60, "max 60 outside the window is saved")
   check(hw.writes.isEmpty, "a max outside the window with Night Shift off writes no warmth")
+  check(ramp.shownFullAt() == 4 * 60 + 59 && files.readFullAt() == nil, "before the evening, Full at previews 4:59 without saving")
 
   hw.enabled = true
   hw.now = 21 * 60 + 5
   ramp.tick()
   let evening = ramp.phase.glide
   check(evening?.fromMinute == Minute(21 * 60) && evening?.fromValue == 1, "the evening glide starts at turn-on from 1%")
-  check(evening?.toMinute == Minute(23 * 60), "default Full at is start + 120")
-  check(hw.writes == [3], "21:05 writes 1 + 59*5/120 = 3")
+  check(evening?.toMinute == Minute(5 * 60 + 5), "with no Full at the climax is 8 hours after 21:05")
+  check(files.readFullAt() == nil && ramp.shownFullAt() == 5 * 60 + 5, "Full at shows 5:05 and does not save it")
+  let climbing = ramp.statusWire()
+  check(climbing?.state == "ramping" && climbing?.full == 5 * 60 + 5, "status carries 5:05 while climbing")
+  check(hw.writes == [1], "21:05 writes 1 + 59*5/485 = 1")
   hw.now = 22 * 60
   ramp.tick()
-  check(hw.writes == [3, 30], "the 22:00 midpoint writes 1 + 59*60/120 = 30")
+  check(hw.writes == [1, 8], "22:00 writes 1 + 59*60/485 = 8")
+  check(ramp.shownFullAt() == 5 * 60 + 5 && files.readFullAt() == nil, "22:00 still shows 5:05, unsaved")
 
   hw.current = 45
   hw.now = 22 * 60 + 1
   ramp.tick()
   let drifted = ramp.phase.glide
   check(drifted?.fromMinute == Minute(22 * 60 + 1) && drifted?.fromValue == 45, "a manual 45% retargets from now at 45")
-  check(drifted?.toMinute == Minute(23 * 60), "the retargeted glide still arrives at Full at")
-  check(hw.writes == [3, 30], "a drift tick writes nothing")
+  check(drifted?.toMinute == Minute(5 * 60 + 5), "the retargeted glide still arrives at 5:05")
+  check(hw.writes == [1, 8], "a drift tick writes nothing")
   check(ramp.settings.max == Warmth(60), "a manual warmth below max leaves max")
 
   let beforeFailedApply = ramp.phase
@@ -505,24 +587,26 @@ func rampTests() {
   hw.now = 22 * 60 + 2
   ramp.tick()
   check(ramp.phase.glide?.fromMinute == Minute(22 * 60 + 1), "a failed user write leaves applied, so the next tick is no drift")
-  check(hw.writes == [3, 30], "22:02 is still 45 + 15*1/59 = 45, so nothing is written")
+  check(hw.writes == [1, 8], "22:02 is still 45 + 15*1/424 = 45, so nothing is written")
 
   hw.writeWorks = false
-  hw.now = 22 * 60 + 31
+  hw.now = 4 * 60
   let beforeFailedTick = hw.writes
   ramp.tick()
   check(hw.writes == beforeFailedTick, "a failed tick write records nothing")
   hw.writeWorks = true
-  hw.now = 22 * 60 + 32
+  hw.now = 4 * 60 + 1
   ramp.tick()
   check(ramp.phase.glide?.fromMinute == Minute(22 * 60 + 1), "a failed tick write does not drift-retarget")
-  check(hw.writes == [3, 30, 52], "the tick after a failed write glides on: 45 + 15*31/59 = 52")
+  check(hw.writes == [1, 8, 57], "the tick after a failed write glides on: 45 + 15*360/424 = 57")
 
   hw.current = 80
-  hw.now = 22 * 60 + 33
+  hw.now = 4 * 60 + 2
   ramp.tick()
   check(ramp.settings.max == Warmth(80) && files.readMax() == 80, "a manual warmth above max raises max")
-  check(ramp.phase.glide?.toMinute == Minute(22 * 60 + 33), "drift to max holds at max")
+  check(ramp.phase.glide?.toMinute == Minute(4 * 60 + 2), "drift to max holds at max")
+  let held = ramp.statusWire()
+  check(held?.state == "holding" && held?.full == 5 * 60 + 5, "holding status keeps the evening's 5:05")
 
   hw.enabled = false
   hw.current = 0
@@ -561,6 +645,17 @@ check(updateNotice(local: "0.3.0", remoteTag: "0.3") == "You're up to date.", "0
 check(updateNotice(local: "0.3.0", remoteTag: "v0.4.0") == "Version 0.4.0 is available.", "a newer tag is available")
 check(updateNotice(local: "0.3.0", remoteTag: "0.3.1") == "Version 0.3.1 is available.", "a newer patch is available")
 check(updateNotice(local: "0.3.0", remoteTag: " ") == "Couldn't check for updates.", "a blank tag is not a release")
+check(updateNotice(local: "0.3.0", remoteTag: "v0.4.0;id") == "Couldn't check for updates.", "a tag with a second command is not a release")
+check(updateNotice(local: "0.3.0", remoteTag: "0.4.0\nid") == "Couldn't check for updates.", "a tag with a newline is not a release")
+check(updateNotice(local: "0.4.0-alpha.1", remoteTag: "v0.4.0-alpha.1") == "You're up to date.", "the alpha build matches its own tag")
+check(updateNotice(local: "0.4.0-alpha.1", remoteTag: "v0.4.0-alpha.2") == "Version 0.4.0-alpha.2 is available.", "a later alpha is newer")
+check(updateNotice(local: "0.4.0-alpha.1", remoteTag: "v0.4.0") == "Version 0.4.0 is available.", "the release is newer than its alpha")
+check(updateNotice(local: "0.4.0", remoteTag: "v0.4.0-alpha.2") == "You're up to date.", "an alpha is not newer than its release")
+check(trustedUpdateNotice("You're up to date.") == "You're up to date.", "the current-release sentence can be shown again")
+check(trustedUpdateNotice("No release published.") == "No release published.", "the empty-release sentence can be shown again")
+check(trustedUpdateNotice("Version 0.4.0 is available.") == "Version 0.4.0 is available.", "a version sentence can be shown again")
+check(trustedUpdateNotice("Version 0.4.0-alpha.1 is available.") == "Version 0.4.0-alpha.1 is available.", "an alpha sentence can be shown again")
+check(trustedUpdateNotice("Version 0.4.0;id is available.") == nil, "a saved update line cannot carry a second command")
 
 check(statusWireLine(now: 40, max: -1, state: "idle", full: -1) == "40 -1 idle -1", "unset max is -1 on the wire")
 check(statusWireState(enabled: false, phase: .idle, now: Minute(0)) == "off", "disabled Night Shift is off on the wire")
@@ -598,6 +693,10 @@ check(licenseLineText(server) == "could not reach the license server" && license
 check(licenseLineToShow(licensed: false, until: nil, renewingSoon: false, held: server) == .notActive, "the next refresh restores Not active")
 let seat = LicenseLine.notice("Use this code on the other Mac.", .secondary)
 check(licenseLineText(seat) == "Use this code on the other Mac." && licenseLineTone(seat) == .secondary, "a seat code tells the user to use it on the other Mac")
+let freeMacs = otherMacsShown(licensed: false)
+check(!freeMacs.addAnother && !freeMacs.redeemHere, "a free Mac does not show Other Macs")
+let activeMac = otherMacsShown(licensed: true)
+check(activeMac.addAnother && !activeMac.redeemHere, "an active token adds a Mac and hides the code field")
 
 rampTests()
 

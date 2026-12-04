@@ -1,4 +1,4 @@
-// Copyright 2026 John
+// Copyright 2026 John Richard Molina
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -28,12 +28,6 @@ final class CommandListener: @unchecked Sendable {
   private var running = false
   private var sockPath: String?
   private var onLine: ((String) -> String)?
-
-  var isListening: Bool {
-    state.lock()
-    defer { state.unlock() }
-    return running
-  }
 
   /// Takes the lock, then binds the sock. False when another Nightshift already holds them.
   @discardableResult
