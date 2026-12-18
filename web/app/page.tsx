@@ -17,7 +17,7 @@ export default function Home() {
               className="inline-block h-2.5 w-2.5 rounded-full bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.7)]"
               aria-hidden="true"
             />
-            <span>Nightshift</span>
+            <span>Warmth</span>
           </a>
 
           <nav className="hidden items-center gap-6 text-sm text-black/60 sm:flex dark:text-white/60">
@@ -203,7 +203,7 @@ nightshift ramp 8:30pm  # reach max at 8:30 PM`}</code>
             <div className="flex flex-col justify-between rounded-2xl border border-amber-500/35 bg-white p-6 shadow-sm dark:border-amber-400/30 dark:bg-[#2c2c2e]">
               <div>
                 <div className="text-xs font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                  Nightshift Pro
+                  Warmth Pro
                 </div>
                 <div className="mt-1 text-3xl font-semibold">
                   {PRO_PRICE ?? "One-time purchase"}
@@ -222,7 +222,7 @@ nightshift ramp 8:30pm  # reach max at 8:30 PM`}</code>
 
               <div className="mt-7 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3.5 text-xs">
                 <p className="font-semibold text-amber-700 dark:text-amber-300">
-                  Buy directly inside Nightshift
+                  Buy directly inside Warmth
                 </p>
                 <p className="mt-1 text-black/65 dark:text-white/65">
                   Download the app, open{" "}
@@ -260,7 +260,7 @@ nightshift ramp 8:30pm  # reach max at 8:30 PM`}</code>
               </h3>
               <p className="mt-1.5 text-sm leading-relaxed text-black/60 dark:text-white/60">
                 macOS hides the warmth slider inside System Settings and snaps
-                to full warmth all at once. Nightshift puts a live slider in
+                to full warmth all at once. Warmth puts a live slider in
                 your menu bar, gives you a fast CLI, and lets Pro users glide
                 gradually to peak warmth.
               </p>
@@ -282,17 +282,17 @@ nightshift ramp 8:30pm  # reach max at 8:30 PM`}</code>
                 Does it require an internet connection?
               </h3>
               <p className="mt-1.5 text-sm leading-relaxed text-black/60 dark:text-white/60">
-                Only to purchase or link another Mac. Once activated, Nightshift
+                Only to purchase or link another Mac. Once activated, Warmth
                 verifies your signed license token offline.
               </p>
             </div>
 
             <div className="rounded-2xl border border-black/8 bg-white p-5 dark:border-white/10 dark:bg-[#2c2c2e]">
               <h3 className="text-sm font-semibold">
-                How do I buy Nightshift Pro?
+                How do I buy Warmth Pro?
               </h3>
               <p className="mt-1.5 text-sm leading-relaxed text-black/60 dark:text-white/60">
-                Download Nightshift, open Settings → License, and click Buy—or
+                Download Warmth, open Settings → License, and click Buy—or
                 run <code className="font-mono">nightshift buy</code> in your
                 terminal.
               </p>
@@ -313,7 +313,7 @@ nightshift ramp 8:30pm  # reach max at 8:30 PM`}</code>
       {/* Footer */}
       <footer className="border-t border-black/8 py-8 text-xs text-black/50 dark:border-white/10 dark:text-white/50">
         <div className="mx-auto flex max-w-5xl flex-col items-start justify-between gap-4 px-6 sm:flex-row sm:items-center">
-          <span>Nightshift for macOS</span>
+          <span>Warmth for macOS</span>
           <div className="flex flex-wrap gap-5">
             <a
               href="https://github.com/freechie/nightshift"

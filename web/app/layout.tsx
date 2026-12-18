@@ -13,11 +13,11 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Nightshift for macOS — Menu Bar & CLI Night Shift Control",
+  title: "Warmth for macOS — Menu Bar & CLI Night Shift Control",
   description:
     "Control macOS Night Shift warmth from your menu bar or terminal, and glide to your peak warmth automatically with Evening Ramp.",
   openGraph: {
-    title: "Nightshift for macOS",
+    title: "Warmth for macOS",
     description:
       "Menu bar & CLI Night Shift control for macOS. Warmth control is free forever; Pro unlocks Evening Ramp for up to 3 Macs.",
     type: "website",

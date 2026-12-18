@@ -51,7 +51,7 @@ export function WarmthDemo() {
         <div className="ml-auto w-full max-w-[300px] rounded-2xl border border-black/10 bg-white/85 p-4 shadow-xl shadow-black/10 backdrop-blur-2xl dark:border-white/15 dark:bg-[#2c2c2e]/90 dark:shadow-black/40">
           {/* Popover Header */}
           <div className="mb-3.5 flex items-center justify-between border-b border-black/8 pb-2.5 dark:border-white/10">
-            <span className="text-[13px] font-semibold">Nightshift</span>
+            <span className="text-[13px] font-semibold">Warmth</span>
             <span className="text-xs font-medium tabular-nums text-black/50 dark:text-white/50">
               {warmth === 0 ? "Off" : `${warmth}%`}
             </span>
